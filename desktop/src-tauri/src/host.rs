@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 struct Env {
     core: Core,
+    app: tauri::AppHandle,
 }
 
 impl HostEnv for Env {
@@ -44,6 +45,20 @@ impl HostEnv for Env {
         crate::clip_media::write_media(m)
     }
 
+    fn ssh_pair_request(&self, conn_id: &str, peer_id: &str, name: &str, key: &str) -> Result<(), String> {
+        use tauri::Emitter;
+        // 只在本机能用系统 SSH 的平台上受理
+        if !cfg!(any(windows, target_os = "macos")) {
+            return Err("unsupported".into());
+        }
+        let fingerprint = ppdesk_sshd::trust::public_fingerprint(key).map_err(|_| "invalid".to_string())?;
+        crate::ssh_pair::add_pending(conn_id, peer_id, name, key);
+        log::info!("[ssh] 收到配对请求 {conn_id}（设备 {peer_id}，{fingerprint}）");
+        crate::ui::show_main(&self.app);
+        let _ = self.app.emit_to(crate::ui::MAIN, "app:ssh-pair", serde_json::json!({"connId": conn_id, "peerId": peer_id, "name": name, "fingerprint": fingerprint}));
+        Ok(())
+    }
+
     fn download_dir(&self) -> std::path::PathBuf {
         crate::devflags::download_dir()
             .or_else(dirs::download_dir)
@@ -59,7 +74,7 @@ pub struct HostManager {
 }
 
 impl HostManager {
-    pub fn start(&self, core: &Core, conn_id: String, peer_id: String, peer_platform: String, ice_servers: Value, quality: String) {
+    pub fn start(&self, app: &tauri::AppHandle, core: &Core, conn_id: String, peer_id: String, peer_platform: String, ice_servers: Value, quality: String) {
         let cfg = HostConfig {
             conn_id: conn_id.clone(),
             peer_id,
@@ -80,7 +95,7 @@ impl HostManager {
             fake_cursor_in_frame: crate::devflags::fake_cursor_in_frame(),
             user_data: core.user_data().clone(),
         };
-        let env = Arc::new(Env { core: core.clone() });
+        let env = Arc::new(Env { core: core.clone(), app: app.clone() });
         let _guard = core.runtime().enter();
         ppdesk_host::set_fake_probe(crate::devflags::fake_probe());
         let s = HostSession::start(cfg, env);

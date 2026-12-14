@@ -446,6 +446,14 @@
       platform: platform,
       appName: boot.appName || 'PP远程',
       getState: function () { return call('app_get_state'); },
+      macSsh: function (action) { return call('app_mac_ssh', { action: action }); },
+      windowsSsh: function (action) { return call('app_windows_ssh', { action: action }); },
+      sshDevices: function () { return call('app_ssh_devices'); },
+      sshRevoke: function (fingerprint) { return call('app_ssh_revoke', { fingerprint: fingerprint }); },
+      sshFingerprint: function (key) { return call('app_ssh_fingerprint', { key: key }); },
+      // 控制端在会话里请求 SSH 配对 → 本机弹窗；答复 deny / temp / always
+      onSshPair: function (cb) { return subscribe('app:ssh-pair', cb); },
+      sshPairReply: function (connId, decision) { return call('app_ssh_pair_reply', { connId: connId, decision: decision }); },
       onState: function (cb) { return subscribe('app:state', cb); },
       onToast: function (cb) { return subscribe('app:toast', cb); },
       setAllowRemote: function (v) { return call('app_set_allow_remote', { v: v }); },
@@ -481,6 +489,8 @@
       // mac 同一局域网却走了中转：系统提示框 +「打开系统设置」按钮（本地网络权限），每次运行只弹一次
       promptLocalNetwork: function (title, message) { fire('viewer_local_network_prompt', { v: { title: String(title), message: String(message) } }); },
       getSession: function () { return call('viewer_get_session'); },
+      // SSH 配对：给这台对方电脑准备专用密钥（第一次生成），返回 {publicKey, keyPath, name}
+      sshKey: function (peerId) { return call('viewer_ssh_key', { peerId: String(peerId) }); },
       // remember：验证框里勾了「记住密码（下次自动连接）」
       submitCode: function (code, remember) { fire('viewer_submit_code', { v: code, remember: remember === true }); },
       sendSignal: function (data) {

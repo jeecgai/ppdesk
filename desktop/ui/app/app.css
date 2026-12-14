@@ -1,5 +1,6 @@
 /* PP远程 主窗口样式 */
 :root {
+  color-scheme: light dark;
   --primary: #1f6fff;
   --primary-hover: #155ee0;
   --primary-soft: #e8f0ff;
@@ -543,3 +544,80 @@ svg.ic { width: 18px; height: 18px; display: block; flex: none; }
   .btn-share { margin-left: 4px; padding: 0 12px; }
   .input-id { width: 240px; }
 }
+
+.ssh-panel .form-row { margin: 20px 0 0; }
+.ssh-panel .btn { flex-shrink: 0; }
+.ssh-panel .input { min-width: 0; }
+.ssh-off { color: var(--text-2); font-size: 13px; }
+#ssh-list { padding: 18px 14px; margin-top: 8px; background: #f5f7fb; border-radius: 8px; text-align: center; color: var(--text-2); }
+.ssh-device { text-align: left; overflow-wrap: anywhere; }
+.ssh-device + .ssh-device { margin-top: 12px; border-top: 1px solid #dfe4ef; padding-top: 12px; }
+.ssh-device code, #ssh-result { display: block; overflow-wrap: anywhere; font-size: 12px; }
+
+.assist-ssh {
+  display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 16px;
+  padding: 14px 0 0; border-top: 1px solid var(--border, #e2e4e9); font-size: 14px;
+}
+
+.assist-ssh.ssh-running .ssh-off { color: #09744c; }
+
+.ssh-guide ol { list-style: none; padding: 0; margin: 0; counter-reset: step; }
+.ssh-guide li { display: flex; align-items: center; gap: 10px; line-height: 22px; margin-bottom: 10px; }
+.ssh-guide li::before { counter-increment: step; content: counter(step); width: 21px; text-align: center; font-weight: 600; color: var(--primary); background: var(--primary-soft); border-radius: 50%; font-size: 12px; }
+.ssh-example { display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin: 12px 0; border-radius: 9px; background: #f4f6fa; }
+.ssh-example span, .ssh-example button { margin-left: auto; flex: none; }
+.ssh-example span, .ssh-guide p:last-child { color: var(--text-2); font-size: 12px; line-height: 1.6; }
+.ssh-guide p:last-child { margin: 0; }
+.ssh-example i { width: 32px; height: 19px; border-radius: 12px; background: #c5c8cf; padding: 2px; }
+.ssh-example i.on { background: var(--primary); }
+.ssh-example i::after { content: ''; display: block; width: 15px; height: 15px; border-radius: 50%; background: white; }
+.ssh-example i.on::after { margin-left: auto; }
+.ssh-example i.unknown { display: none; }
+.ssh-example code { user-select: text; overflow-wrap: anywhere; }
+
+.ssh-lines .ssh-example > div { min-width: 0; }
+.ssh-lines small { display: block; margin-bottom: 5px; color: var(--text-2); }
+.ssh-lines .ssh-example code { font-size: 13px; }
+
+.ssh-purpose { margin: 4px 0 0 27px; line-height: 1.5; }
+
+/* 系统外观变化时直接重绘，无需重载会话。 */
+@media (prefers-color-scheme: dark) {
+  .device-card:hover { border-color: #3a4a6b; }
+  :root {
+    --text: #f1f1f3; --text-2: #b8b8c0; --text-3: #9999a3; --number: #ececf0;
+    --sidebar: #202023; --card: #262629; --border: #39393e; --border-strong: #515157;
+    --hover: #38383e; --active: #404047; --primary: #79afff; --primary-soft: #223853;
+    --danger: #ff766e; --success: #54d986; --base: #19191c; --raised: #303034;
+    --shadow-pop: 0 12px 36px #0007, 0 0 0 1px #ffffff18;
+  }
+  html, body, .main, .input, .search:focus-within { background: var(--base); }
+  .pill-group, .recent-item, .btn, .plat, .segmented, .account-note, .tag { background: var(--raised); }
+  .nav-icon, .pill-btn, .icon-btn, .plat, .menu-item .mi-icon, .modal-text, .segmented button, .tag { color: var(--text); }
+  .btn:hover:not(:disabled), .pop-item:hover { background: var(--hover); }
+  .btn-primary, .switch input:checked + .slider, .badge-blue { background: #2468d9; border-color: #2468d9; }
+  .btn-primary:hover:not(:disabled) { background: #185bbe; }
+  .btn-primary:disabled { background: var(--border); border-color: var(--border); color: var(--text-3); }
+  .btn-danger-fill { background: #c33431; border-color: #c33431; }
+  .slider, .segmented button.on { background: #55555e; }
+  .plat .dot, .ssh-device + .ssh-device { border-color: var(--border); }
+  .popover, .modal { background: #29292e; box-shadow: var(--shadow-pop); }
+  .modal-mask { background: #0008; }
+  .about-license { color: var(--text-2); }
+  .update-banner { background: var(--primary-soft); border-color: #335279; }
+  .perm-banner, .tag.warn { background: #40331f; border-color: #635034; }
+  .perm-banner-text, .tag.warn { color: #ffda9c; }
+  .update-banner-body { color: #cadfff; }
+  .tag.ok { color: #8ae7ac; background: #1b402e; }
+  .tag.bad { color: #ff9991; background: #492626; }
+  .assist-ssh.ssh-running .ssh-off { color: var(--success); }
+  #ssh-list, .ssh-example { background: var(--sidebar); }
+  .empty-art svg { opacity: .7; }
+  ::-webkit-scrollbar-thumb { background-color: #ffffff44; }
+}
+
+.assist-ssh .ssh-off { margin-right: auto; }
+.assist-ssh .link-btn { font-size: 13px; margin-right: 6px; white-space: nowrap; }
+.assist-ssh .link-btn[hidden] { display: none; }
+#assist-ssh { min-width: 96px; height: 32px; font-size: 13px; }
+#assist-ssh:disabled { cursor: wait; opacity: .55; }

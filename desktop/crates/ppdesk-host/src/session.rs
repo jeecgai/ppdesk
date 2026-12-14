@@ -67,6 +67,8 @@ pub(crate) enum DcEvent {
     },
     /// 修改 / 恢复分辨率的结果（res-result 的字段）
     ResResult(Value),
+    /// 本机 NAT 类型探测结果（发给控制端写进日志，排查为什么走了中转）
+    Nat(Value),
 }
 
 /// 剪贴板轮询间隔（与 host.js CLIP_POLL 相同）
@@ -193,6 +195,10 @@ struct Session {
     connect_deadline: Option<Instant>,
     disconnect_deadline: Option<Instant>,
     ctrl_open: bool,
+    /// 本机 NAT 探测结果（ctrl 通道开了就发给控制端）
+    nat: Option<Value>,
+    /// 已把 SSH 配对请求交给本机用户，等答复
+    ssh_pair_pending: bool,
     ready: bool,
     closing: bool,
     next_ping: Option<Instant>,
@@ -265,6 +271,12 @@ impl Session {
         );
 
         let pc = rtc_conn::build(&cfg.ice_servers, cfg.fake_net_loss, pc_tx).await.map_err(|e| ("host-error", e))?;
+        {
+            let (ice, tx) = (cfg.ice_servers.clone(), dc_tx.clone());
+            tokio::task::spawn_blocking(move || {
+                let _ = tx.send(DcEvent::Nat(ppdesk_rtc::natprobe::probe(&ice)));
+            });
+        }
         // 从这里起提前返回（?）也会关闭连接、停止任务
         let mut teardown = Teardown::new(pc.clone());
         let ssrc = rand_u32();
@@ -394,6 +406,8 @@ impl Session {
             connect_deadline: Some(Instant::now() + CONNECT_TIMEOUT),
             disconnect_deadline: None,
             ctrl_open: false,
+            nat: None,
+            ssh_pair_pending: false,
             ready: false,
             closing: false,
             next_ping: None,
@@ -487,6 +501,15 @@ impl Session {
             "toast" => {
                 if let Some(m) = data.get("msg").and_then(|m| m.as_str()) {
                     self.toast(m).await;
+                }
+            }
+            // 本机用户对 SSH 配对请求的答复（应用壳发来），转给控制端
+            "ssh-pair-result" => {
+                if self.ssh_pair_pending {
+                    self.ssh_pair_pending = false;
+                    let mut r = data.get("result").filter(|r| r.is_object()).cloned().unwrap_or_else(|| json!({"ok": false}));
+                    r["t"] = json!("ssh-pair-result");
+                    self.send_ctrl(&r).await;
                 }
             }
             "hangup" => {
@@ -912,6 +935,13 @@ impl Session {
             DcEvent::ClipWritten(r) => self.on_clip_written(r).await,
             DcEvent::ResList { display, v } => self.on_res_list(display, v).await,
             DcEvent::ResResult(v) => self.on_res_result(v).await,
+            DcEvent::Nat(v) => {
+                log::info!("[host] 本机网络：{} {}", ppdesk_rtc::natprobe::summary(&v), self.cfg.conn_id);
+                if self.ctrl_open {
+                    self.send_ctrl(&json!({"t": "nat", "nat": v})).await;
+                }
+                self.nat = Some(v);
+            }
         }
     }
 
@@ -1048,6 +1078,9 @@ impl Session {
         self.send_ctrl(&json!({"t": "cur-caps", "inFrame": in_frame})).await;
         // 剪贴板图片 / 文件能力：旧版控制端不认识，忽略；它报了 clip-caps 我们才会发图片 / 文件
         self.send_ctrl(&json!({"t": "clip-caps", "img": true, "files": true})).await;
+        if let Some(v) = self.nat.clone() {
+            self.send_ctrl(&json!({"t": "nat", "nat": v})).await;
+        }
         self.send_displays().await;
         // 先告诉控制端「支持分辨率功能、正在读取」（旧版被控端不发 res-list，控制端 4 秒没收到就显示「对方版本过旧」），再读列表
         self.send_ctrl(&json!({"t": "res-list", "loading": true})).await;
@@ -1256,6 +1289,24 @@ impl Session {
             "ping" => {
                 let ts = msg.get("ts").cloned().unwrap_or(Value::Null);
                 self.send_ctrl(&json!({"t": "pong", "ts": ts})).await;
+            }
+            // 控制端请求 SSH 配对：同一会话同时只处理一个，交给应用弹窗问本机用户
+            "ssh-pair" => {
+                let name = msg.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().chars().take(64).collect::<String>();
+                let key = msg.get("key").and_then(|v| v.as_str()).unwrap_or("");
+                if self.ssh_pair_pending {
+                    return;
+                }
+                if key.is_empty() || key.len() > 1024 {
+                    self.send_ctrl(&json!({"t": "ssh-pair-result", "ok": false, "reason": "invalid"})).await;
+                    return;
+                }
+                match self.env.ssh_pair_request(&self.cfg.conn_id, &self.cfg.peer_id, &name, key) {
+                    Ok(()) => self.ssh_pair_pending = true,
+                    Err(e) => {
+                        self.send_ctrl(&json!({"t": "ssh-pair-result", "ok": false, "reason": e})).await;
+                    }
+                }
             }
             "clip" => {
                 if let Some(t) = msg.get("text").and_then(|t| t.as_str()) {

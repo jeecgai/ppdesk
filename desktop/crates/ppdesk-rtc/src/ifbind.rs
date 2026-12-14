@@ -48,7 +48,7 @@ pub fn wants_binding(ip: IpAddr) -> bool {
     }
 }
 
-fn pin_to_interface(sock: &std::net::UdpSocket) {
+pub(crate) fn pin_to_interface(sock: &std::net::UdpSocket) {
     let Ok(local) = sock.local_addr() else { return };
     if !wants_binding(local.ip()) {
         return;

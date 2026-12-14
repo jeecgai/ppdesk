@@ -608,6 +608,9 @@
         case 'abr': if (typeof msg.bitrate === 'number' && typeof msg.ceiling === 'number') onAbr(msg); break;
         // Rust 被控端每 10 秒发一次：抓屏路径（DXGI / GDI…）与抓屏、编码帧率，写进下一行 [视频] 日志方便排查帧率低
         case 'host-stats': st.hostStats = msg; break;
+        case 'ssh-pair-result': onSshPairResult(msg); break;
+        // 被控端的 NAT 类型（锥形可打洞 / 对称型打不通 / 有没有公网 IPv6），排查「为什么走了中转」
+        case 'nat': if (msg.nat && typeof msg.nat === 'object') { st.peerNat = msg.nat; vlog('[ICE] 对方网络', String(msg.nat.label || msg.nat.kind || '未知'), '映射', (msg.nat.mapped || []).join(' / ') || '无', 'IPv6', msg.nat.ipv6 ? '有公网地址' : '无'); } break;
         case 'cur': onRemoteCursor(msg); break;
         case 'cur-caps': onCursorCaps(msg); break;
         case 'res-list': onResList(msg); break;
@@ -1661,6 +1664,9 @@
       case 'file':
         $('file-input').click();
         break;
+      case 'ssh':
+        sshPair();
+        break;
       case 'disconnect':
         disconnect();
         break;
@@ -1682,6 +1688,76 @@
   document.addEventListener('mousedown', function (e) {
     if (!e.target.closest || !e.target.closest('.tb-item')) closeMenus();
   });
+
+  /* ---------- SSH 配对：给对方电脑一把专用密钥，配对后直接用 ssh 命令登录 ---------- */
+  var sshKeyInfo = null, sshWait = 0;
+  if (ED.sshKey && $('btn-ssh')) $('btn-ssh').hidden = false;
+
+  function sshDialog(title, html, buttons) {
+    var old = document.querySelector('.ssh-dlg-mask');
+    if (old) old.remove();
+    var mask = document.createElement('div');
+    mask.className = 'ssh-dlg-mask';
+    mask.innerHTML = '<div class="ssh-dlg" role="dialog" aria-modal="true"><h3></h3><div class="ssh-dlg-body"></div><div class="ssh-dlg-foot"></div></div>';
+    mask.querySelector('h3').textContent = title;
+    mask.querySelector('.ssh-dlg-body').innerHTML = html;
+    var foot = mask.querySelector('.ssh-dlg-foot');
+    (buttons || [{ text: '关闭' }]).forEach(function (b) {
+      var el = document.createElement('button');
+      el.className = 'ssh-btn' + (b.primary ? ' primary' : '');
+      el.textContent = b.text;
+      el.onclick = function () { if (!b.keep) mask.remove(); if (b.onClick) b.onClick(); };
+      foot.appendChild(el);
+    });
+    document.body.appendChild(mask);
+    return mask;
+  }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  function sshPair() {
+    if (!st.ctrl || st.ctrl.readyState !== 'open') { toast('连接建立后才能配对'); return; }
+    ED.sshKey(st.peerId).then(function (k) {
+      sshKeyInfo = k;
+      sendCtrl({ t: 'ssh-pair', name: k.name || '', key: k.publicKey });
+      sshDialog('SSH 配对', '<p>已向对方发送配对请求，请对方在电脑上弹出的窗口里选择「仅 24 小时」或「一直允许」。</p>' +
+        '<p class="ssh-note">私钥只保存在你这台电脑上，不会发给对方。</p>', [{ text: '取消', onClick: function () { clearTimeout(sshWait); } }]);
+      clearTimeout(sshWait);
+      sshWait = setTimeout(function () {
+        sshDialog('SSH 配对', '<p>对方没有回应。可能对方没有在 60 秒内选择，或者对方的 PP远程 版本较旧、不支持 SSH 配对。</p>');
+      }, 95000);
+    }, function (e) {
+      toast('准备密钥失败：' + ((e && e.message) || e), 4000);
+    });
+  }
+
+  function onSshPairResult(m) {
+    clearTimeout(sshWait);
+    if (!m.ok) {
+      var why = m.reason === 'denied' ? '对方拒绝了 SSH 配对。' :
+        m.reason === 'unsupported' ? '对方的 PP远程 不支持 SSH 配对（需要新版，且对方是 Windows 或 Mac）。' :
+        m.reason === 'invalid' ? '密钥格式不正确，请重试。' : '配对没有完成：' + (m.reason || '未知原因');
+      sshDialog('SSH 配对', '<p>' + esc(why) + '</p>');
+      return;
+    }
+    var key = sshKeyInfo ? sshKeyInfo.keyPath : '';
+    var labels = { lan: '局域网', public4: '公网 IPv4', public6: '公网 IPv6' };
+    var rows = (m.rows || []).map(function (r) {
+      var cmd = String(r.command || '').replace(/^ssh /, 'ssh -i "' + key + '" ');
+      return '<div class="ssh-row"><small>' + esc(labels[r.kind] || r.kind) + '</small><code>' + esc(cmd) + '</code>' +
+        '<button class="ssh-btn" data-copy="' + esc(cmd) + '">复制</button></div>';
+    }).join('');
+    var valid = m.expiresAt ? '授权 24 小时内有效，到期自动失效。' : '对方选择了一直允许，可以随时在对方电脑上撤销。';
+    var html = '<p>配对成功。' + valid + '</p>' + (m.running ?
+      (rows ? '<p>在终端里运行下面的命令即可登录（同一局域网优先用内网地址）：</p>' + rows : '<p>没有检测到可用的地址，请确认双方网络能直接互通。</p>') :
+      '<p>对方电脑还没开启 SSH。请让对方在 PP远程 首页点「开启 SSH」，再重新配对一次即可拿到连接命令。</p>') +
+      '<p class="ssh-note">私钥：' + esc(key) + '</p>';
+    var dlg = sshDialog('SSH 配对成功', html);
+    Array.prototype.forEach.call(dlg.querySelectorAll('[data-copy]'), function (b) {
+      b.onclick = function () {
+        Promise.resolve(ED.writeClipboard(b.getAttribute('data-copy'))).then(function () { toast('已复制'); });
+      };
+    });
+  }
 
   function disconnect() {
     releaseAll();

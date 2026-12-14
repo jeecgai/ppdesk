@@ -274,11 +274,16 @@ impl ViewerSession {
             .with_handler(Arc::new(Handler(tx.clone())))
             // 套接字固定走各自的网卡，绕开代理软件的 TUN（否则 STUN 探到的是代理服务器地址、无法打洞）
             .with_runtime(ppdesk_rtc::ifbind::runtime())
-            .with_udp_addrs(vec!["0.0.0.0:0".to_string()])
+            // IPv4 + IPv6 都收集：两边都有公网 IPv6 时不经过 NAT 直接连通（同城家宽常见），不用打洞也不绕中转
+            .with_udp_addrs(vec!["0.0.0.0:0".to_string(), "[::]:0".to_string()])
             .build()
             .await
             .map_err(|e| format!("创建 PeerConnection 失败：{e}"))?;
         let pc: Arc<dyn PeerConnection> = Arc::new(pc);
+        {
+            let ice = cfg.ice_servers.clone();
+            tokio::task::spawn_blocking(move || log::info!("[viewer] 本机网络：{}", ppdesk_rtc::natprobe::summary(&ppdesk_rtc::natprobe::probe(&ice))));
+        }
         let negotiate = async {
             pc.set_remote_description(desc).await.map_err(|e| format!("setRemoteDescription 失败：{e}"))?;
             let answer = pc.create_answer(None).await.map_err(|e| format!("createAnswer 失败：{e}"))?;

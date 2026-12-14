@@ -9,12 +9,17 @@ mod commands;
 mod devflags;
 mod e2e;
 mod host;
+#[cfg(target_os = "macos")]
+mod mac_ssh;
 mod native;
 mod overlay;
 mod overlay_logic;
 mod platform;
+mod ssh_pair;
 mod ui;
 mod update;
+#[cfg(any(windows, test))]
+mod windows_ssh;
 
 use ppdesk_core::{filelog, AppInfo, Core, CoreConfig};
 use std::path::PathBuf;
@@ -34,6 +39,14 @@ fn user_data_dir() -> (PathBuf, bool) {
 }
 
 fn main() {
+    // 配对时以管理员身份再启动的那一次：只写 SSH 管理员授权文件，然后退出（不启动界面）
+    #[cfg(windows)]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if args.len() == 3 && args[1] == "--ssh-admin-keys" {
+            std::process::exit(ssh_pair::windows::admin_helper(std::path::Path::new(&args[2])));
+        }
+    }
     let (user_data, overridden) = user_data_dir();
     let log_file = filelog::init(&user_data);
     let version = brand::display_version();
@@ -64,6 +77,15 @@ fn main() {
         })
     });
 
+    // SSH 临时授权到期：把系统授权文件里过期的 PP远程 行删掉（不弹管理员授权；sshd 本身也会按 expiry-time 拒绝）
+    {
+        let core = core.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = ssh_pair::sync(&core, false) {
+                log::warn!("[ssh] 启动时同步授权失败：{e}");
+            }
+        });
+    }
     // 上次被控时改过分辨率、程序没来得及恢复（崩溃 / 被强制结束）：先恢复
     {
         let dir = user_data.clone();

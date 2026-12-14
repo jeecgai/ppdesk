@@ -90,6 +90,112 @@ pub fn read_clipboard() -> String {
 // ================================================================ 主窗口
 
 #[tauri::command]
+async fn app_mac_ssh(w: WebviewWindow, core: State<'_, Core>, action: String) -> R {
+    need(&w, Role::App)?;
+    #[cfg(target_os = "macos")]
+    {
+        use ppdesk_core::session::HState;
+        if action == "connections" {
+            return tauri::async_runtime::spawn_blocking(crate::mac_ssh::connections).await.map_err(|_| "读取连接方式失败".to_string())?.map(|v| json!(v));
+        }
+        if action == "settings" {
+            platform::open_url("x-apple.systempreferences:com.apple.Sharing-Settings.extension");
+            return Ok(Value::Null);
+        }
+        let core = core.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let controlled = core.with(|a| a.sm.host_count(&[HState::Active, HState::Confirming]) > 0);
+            crate::mac_ssh::run(&action, controlled).map(|state| json!(state))
+        }).await.map_err(|_| "无法查询远程登录状态".to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (core, action);
+        Err("仅适用于 macOS".into())
+    }
+}
+
+#[tauri::command]
+async fn app_windows_ssh(w: WebviewWindow, core: State<'_, Core>, action: String) -> R {
+    need(&w, Role::App)?;
+    #[cfg(windows)]
+    {
+        use crate::windows_ssh::native;
+        use ppdesk_core::session::HState;
+        if action == "connections" {
+            return tauri::async_runtime::spawn_blocking(native::connections).await.map_err(|_| "读取连接方式失败".to_string())?.map(|v| json!(v));
+        }
+        let core = core.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = if action == "status" {
+                native::status()?
+            } else {
+                let controlled = core.with(|a| a.sm.host_count(&[HState::Active, HState::Confirming]) > 0);
+                native::change(&action, controlled)?
+            };
+            Ok(json!(state))
+        }).await.map_err(|_| "无法执行系统操作".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (core, action);
+        Err("仅适用于 Windows".into())
+    }
+}
+
+#[tauri::command]
+fn app_ssh_devices(w: WebviewWindow, core: State<Core>) -> R<Vec<Value>> {
+    need(&w, Role::App)?;
+    let store = ppdesk_sshd::trust::TrustStore::open(&core.user_data().join("ssh/trust.json"))?;
+    store.list().iter().map(|e| e.summary()).collect()
+}
+
+#[tauri::command]
+async fn app_ssh_revoke(w: WebviewWindow, core: State<'_, Core>, fingerprint: String) -> R<bool> {
+    need(&w, Role::App)?;
+    let mut store = ppdesk_sshd::trust::TrustStore::open(&core.user_data().join("ssh/trust.json"))?;
+    let removed = store.remove(&fingerprint)?;
+    if removed {
+        // 同步到系统授权文件（Windows 管理员账户会弹 UAC）
+        let core = core.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::sync(&core, true)).await.map_err(|_| "同步授权失败".to_string())??;
+    }
+    Ok(removed)
+}
+
+/// 本机用户答复 SSH 配对请求：deny / temp（24 小时）/ always
+#[tauri::command]
+async fn app_ssh_pair_reply(w: WebviewWindow, app: AppHandle, core: State<'_, Core>, conn_id: String, decision: String) -> R {
+    need(&w, Role::App)?;
+    let Some(p) = crate::ssh_pair::take_pending(&conn_id) else { return Err("配对请求已失效".into()) };
+    let result = if decision == "temp" || decision == "always" {
+        let core = core.inner().clone();
+        let always = decision == "always";
+        log::info!("[ssh] 允许配对 {conn_id}（设备 {}，{}）", p.peer_id, if always { "一直允许" } else { "24 小时" });
+        tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::authorize(&core, &p, always)).await.map_err(|_| "配对失败".to_string())?
+    } else {
+        log::info!("[ssh] 拒绝配对 {conn_id}");
+        json!({"ok": false, "reason": "denied"})
+    };
+    app.state::<crate::host::HostManager>().signal(&conn_id, json!({"kind": "ssh-pair-result", "result": result.clone()}));
+    Ok(result)
+}
+
+/// 协助方：给正在控制的这台电脑准备 SSH 密钥（第一次生成，之后复用），返回公钥和私钥路径
+#[tauri::command]
+async fn viewer_ssh_key(w: WebviewWindow, core: State<'_, Core>, peer_id: String) -> R {
+    need(&w, Role::Viewer)?;
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::supporter_key(&core, &peer_id)).await.map_err(|_| "生成密钥失败".to_string())?
+}
+
+#[tauri::command]
+fn app_ssh_fingerprint(w: WebviewWindow, key: String) -> R<String> {
+    need(&w, Role::App)?;
+    ppdesk_sshd::trust::public_fingerprint(&key)
+}
+
+#[tauri::command]
 fn app_get_state(w: WebviewWindow, core: State<Core>) -> R {
     need(&w, Role::App)?;
     Ok(core.build_state())
@@ -657,6 +763,13 @@ fn log_page(w: WebviewWindow, lim: State<PageLogLimiter>, level: Option<Value>, 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         app_get_state,
+        app_mac_ssh,
+        app_windows_ssh,
+        app_ssh_devices,
+        app_ssh_revoke,
+        app_ssh_pair_reply,
+        viewer_ssh_key,
+        app_ssh_fingerprint,
         app_set_allow_remote,
         app_set_verify_mode,
         app_refresh_temp_code,

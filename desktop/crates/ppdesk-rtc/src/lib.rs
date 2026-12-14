@@ -4,6 +4,7 @@
 //! - ICE 候选与浏览器 `RTCIceCandidate.toJSON()` 相同字段的 JSON 互转；只记 m 行的 SDP 摘要（日志用）。
 
 pub mod ifbind;
+pub mod natprobe;
 use serde_json::{json, Value};
 use webrtc::peer_connection::{RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent, RTCSessionDescription};
 

@@ -50,6 +50,12 @@ pub trait HostEnv: Send + Sync + 'static {
     }
     /// 接收文件的保存目录（「下载」，测试时 PPDESK_DOWNLOAD_DIR）
     fn download_dir(&self) -> PathBuf;
+    /// 控制端在会话里请求 SSH 配对（name = 对方自填的名字，key = 对方公钥）。由应用弹窗问本机用户，
+    /// 结果经 [`HostSession::signal`] 的 `{kind:"ssh-pair-result", result}` 发回。默认不支持：直接拒绝
+    fn ssh_pair_request(&self, conn_id: &str, peer_id: &str, name: &str, key: &str) -> Result<(), String> {
+        let _ = (conn_id, peer_id, name, key);
+        Err("unsupported".into())
+    }
 }
 
 #[derive(Clone, Debug)]

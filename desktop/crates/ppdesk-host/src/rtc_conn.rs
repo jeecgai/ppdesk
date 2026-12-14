@@ -253,7 +253,8 @@ pub async fn build(ice: &Value, net_loss: f64, events: mpsc::UnboundedSender<PcE
         .with_handler(Arc::new(Handler(events)))
         // 套接字固定走各自的网卡，绕开代理软件的 TUN（否则 STUN 探到的是代理服务器地址、无法打洞）
         .with_runtime(ppdesk_rtc::ifbind::runtime())
-        .with_udp_addrs(vec!["0.0.0.0:0".to_string()])
+        // IPv4 + IPv6 都收集：两边都有公网 IPv6 时不经过 NAT 直接连通（同城家宽常见），不用打洞也不绕中转
+        .with_udp_addrs(vec!["0.0.0.0:0".to_string(), "[::]:0".to_string()])
         .build()
         .await
         .map_err(|e| format!("创建 PeerConnection 失败：{e}"))?;

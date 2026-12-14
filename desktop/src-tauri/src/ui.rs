@@ -325,7 +325,7 @@ impl ppdesk_core::Ui for TauriUi {
             Effect::CancelConfirm { conn_id } => log::info!("[session] 确认已取消 {conn_id}"),
             Effect::HostStart { conn_id, peer_id, peer_platform, ice_servers, quality } => {
                 // 认证通过：启动原生被控端会话（抓屏 → 编码 → webrtc-rs，发 offer）
-                self.app.state::<crate::host::HostManager>().start(core, conn_id, peer_id, peer_platform, ice_servers, quality);
+                self.app.state::<crate::host::HostManager>().start(&self.app, core, conn_id, peer_id, peer_platform, ice_servers, quality);
             }
             Effect::HostSignal { conn_id, data } => self.app.state::<crate::host::HostManager>().signal(&conn_id, data),
             Effect::HostStop { conn_id } => {
