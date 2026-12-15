@@ -208,6 +208,14 @@ html[lang="en"] .brand-zh { display: none; }
 }
 .input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(31, 111, 255, .15); }
 .input::placeholder { color: var(--text-3); }
+/* 自定义下拉（设置 → 语言）：外观同输入框，右侧箭头，展开时箭头翻转 */
+.select-btn { display: flex; align-items: center; width: 100%; font: inherit; text-align: left; cursor: pointer; color: var(--text); }
+.select-btn .sb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-btn .sb-arrow { display: flex; color: var(--text-2); transition: transform .15s; }
+.select-btn .sb-arrow svg { width: 16px; height: 16px; }
+.select-btn.open { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(31, 111, 255, .15); }
+.select-btn.open .sb-arrow { transform: rotate(180deg); }
+.select-menu .menu-item { min-height: 36px; }
 .input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255, 59, 48, .12); }
 
 /* 开关 */
@@ -396,7 +404,8 @@ html[lang="en"] .brand-zh { display: none; }
 .session-line { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
 
 /* ---------------- 弹出层 ---------------- */
-.popover-layer { position: fixed; inset: 0; pointer-events: none; z-index: 50; }
+/* 在弹窗（.modal-layer 80）之上：设置弹窗里的下拉也用弹出层；toast 是 100 */
+.popover-layer { position: fixed; inset: 0; pointer-events: none; z-index: 90; }
 .popover {
   position: absolute; pointer-events: auto;
   min-width: 200px; max-width: 340px;

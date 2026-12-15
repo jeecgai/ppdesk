@@ -287,7 +287,11 @@
     const h = node.offsetHeight;
     let left;
     let top;
-    if (opts.side === 'right') {
+    if (opts.side === 'over') {
+      // 盖在原位置上：右边与 rect 对齐，顶部与 rect 顶部对齐（父菜单已关，子菜单接着出现在原地）
+      left = r.right - w;
+      top = r.top;
+    } else if (opts.side === 'right') {
       left = r.right + 6;
       if (left + w > window.innerWidth - 8) left = r.left - w - 6;
       top = r.top - 6;
@@ -1117,9 +1121,13 @@
     openPopover(anchor, menu, { align: 'right' });
   }
 
-  /** 语言子菜单（Rust 版）：贴在「语言」行右侧打开；父菜单会先关掉，所以用点击时取到的位置 */
+  /** 语言子菜单（Rust 版）：父菜单会先关掉，子菜单就在父菜单原来的位置打开（右边对齐父菜单，顶部对齐「语言」行），
+   *  免得主菜单靠窗口右边时子菜单翻到左外侧、离点击处太远。位置用点击时取到的 rect */
   function languageMenu(row) {
-    const rect = row.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    const parent = row.closest('.menu');
+    const pr = parent ? parent.getBoundingClientRect() : r;
+    const rect = { left: pr.left, right: pr.right, top: r.top - 6, bottom: r.bottom };
     const cur = state.language || '';
     const choose = async (v) => {
       if (await safe(api.setSettings({ language: v })) === FAIL) return;
@@ -1131,7 +1139,7 @@
       { text: LANG_NAMES.en, checked: cur === 'en', onClick: () => choose('en') }
     ]);
     menu.style.minWidth = '200px';
-    openPopover(row, menu, { side: 'right', rect });
+    openPopover(row, menu, { side: 'over', rect });
   }
 
   async function permissionCheckAction() {
@@ -1467,11 +1475,11 @@
     let quality = s.defaultQuality || 'balanced';
     // 语言（Rust 版才有 state.language）：下拉选项；选项文字各自用本语言写
     const hasLang = s.language !== undefined;
-    const langOptions = [['', t('跟随系统（{lang}）', { lang: LANG_NAMES[I18N.lang] })], ['zh-CN', LANG_NAMES['zh-CN']], ['en', LANG_NAMES.en]]
-      .map((o) => '<option value="' + o[0] + '"' + ((s.language || '') === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
+    const langOptions = [['', t('跟随系统（{lang}）', { lang: LANG_NAMES[I18N.lang] })], ['zh-CN', LANG_NAMES['zh-CN']], ['en', LANG_NAMES.en]];
+    let language = s.language || '';
     const body = el('<div>' +
       '<div class="form-row"><label>' + t('设备名称') + '</label><input class="input" id="st-name" maxlength="40"><div class="form-help">' + t('伙伴连接你时看到的名字') + '</div></div>' +
-      (hasLang ? '<div class="form-row"><label>语言 / Language</label><select class="input" id="st-lang">' + langOptions + '</select><div class="form-help">' + t('界面、菜单栏和托盘立即切换；已打开的远程控制窗口下次打开时生效') + '</div></div>' : '') + // i18n-ignore
+      (hasLang ? '<div class="form-row"><label>语言 / Language</label><button type="button" class="input select-btn" id="st-lang"><span class="sb-text"></span><span class="sb-arrow">' + ic('chevronDown') + '</span></button><div class="form-help">' + t('界面、菜单栏和托盘立即切换；已打开的远程控制窗口下次打开时生效') + '</div></div>' : '') + // i18n-ignore
       '<div class="form-row"><label>' + t('信令服务器地址') + '</label><input class="input" id="st-server" spellcheck="false" placeholder="wss://ppdesk.example.com"><div class="form-help"><span id="st-server-note">' + t('默认使用官方服务器，也可自行搭建。') + '</span> <button type="button" class="link-btn" id="st-server-guide">' + t('如何自己搭建？') + '</button></div></div>' +
       '<div class="form-row"><span class="form-label">' + t('默认画质') + '</span><div class="segmented" id="st-quality">' +
       ['smooth', 'balanced', 'hd'].map((q) => '<button type="button" data-q="' + q + '">' + qualityLabel(q) + '</button>').join('') + '</div></div>' +
@@ -1492,6 +1500,18 @@
       serverNote.textContent = t('地址由环境变量 PPDESK_SERVER 指定。');
     }
     else if (s.serverInsecure) serverNote.textContent = t('当前连接未加密，建议改用 wss://。');
+    // 语言下拉：不用原生 <select>（macOS 弹出的是系统样式），改用和其他菜单一致的弹出层，宽度与输入框对齐
+    if (hasLang) {
+      const btn = $('#st-lang', body);
+      const draw = () => { $('.sb-text', btn).textContent = (langOptions.find((o) => o[0] === language) || langOptions[0])[1]; };
+      draw();
+      btn.onclick = () => {
+        const menu = buildMenu(langOptions.map((o) => ({ text: o[1], checked: o[0] === language, onClick: () => { language = o[0]; draw(); } })), 'select-menu');
+        menu.style.width = btn.offsetWidth + 'px';
+        menu.style.maxWidth = 'none';
+        openPopover(btn, menu);
+      };
+    }
     $('#st-login', body).checked = !!s.launchAtLogin;
     $('#st-update', body).checked = s.updateAutoCheck !== false;
     const seg = $('#st-quality', body);
@@ -1516,7 +1536,6 @@
           if (quality !== s.defaultQuality) partial.defaultQuality = quality;
           if (updateAutoCheck !== (s.updateAutoCheck !== false)) partial.updateAutoCheck = updateAutoCheck;
           if (hasLang) {
-            const language = $('#st-lang', body).value;
             if (language !== (s.language || '')) partial.language = language;
           }
           if (Object.keys(partial).length && await safe(api.setSettings(partial)) === FAIL) return false;
