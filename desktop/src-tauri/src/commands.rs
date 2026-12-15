@@ -56,7 +56,9 @@ pub fn write_clipboard(text: &str) -> bool {
         return true;
     }
     for i in 0..3 {
-        match arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())) {
+        match crate::clip_media::guarded(|| arboard::Clipboard::new().and_then(|mut c| c.set_text(text.to_string())))
+            .unwrap_or_else(|| Err(crate::clip_media::abnormal()))
+        {
             Ok(()) => return true,
             Err(e) => {
                 if i == 2 {
@@ -78,7 +80,9 @@ pub fn read_clipboard() -> String {
         return String::new();
     }
     for _ in 0..3 {
-        match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+        match crate::clip_media::guarded(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()))
+            .unwrap_or_else(|| Err(crate::clip_media::abnormal()))
+        {
             Ok(t) => return t,
             Err(arboard::Error::ContentNotAvailable) => return String::new(),
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),

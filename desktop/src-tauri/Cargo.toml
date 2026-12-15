@@ -28,8 +28,8 @@ tauri-plugin-dialog = "=2.9.0"
 arboard = { version = "=3.7.0", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# 剪贴板里的文件列表（NSPasteboard 文件 URL）；版本与 arboard 用的相同（已在 Cargo.lock 里）
-objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
+# 剪贴板里的文件列表（NSPasteboard 文件 URL）；版本与 arboard 用的相同（已在 Cargo.lock 里）；exception：接住 NSPasteboard 抛的 ObjC 异常
+objc2 = { version = "=0.6.5", default-features = false, features = ["std", "exception"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
 

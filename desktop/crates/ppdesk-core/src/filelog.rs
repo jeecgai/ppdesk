@@ -40,6 +40,8 @@ fn parse_spec(spec: &str) -> (log::LevelFilter, Vec<(String, log::LevelFilter)>)
         ("rtc", log::LevelFilter::Warn),
         ("rtc_dtls", log::LevelFilter::Error),
         ("rtc_mdns", log::LevelFilter::Error),
+        // 收到重传 / 重复的 SRTP 包每个都记一条 warn（"srtp ... duplicated"），弱网时几分钟写满 5MB 把日志轮转掉
+        ("rtc::peer_connection::handler", log::LevelFilter::Error),
     ]
     .into_iter()
     .map(|(t, l)| (t.to_string(), l))
@@ -212,11 +214,12 @@ mod tests {
         let (d, dirs) = parse_spec("debug,webrtc=error,ppdesk_signal=trace");
         assert_eq!(d, log::LevelFilter::Debug);
         assert!(dirs.contains(&("webrtc".into(), log::LevelFilter::Error)));
-        assert_eq!(dirs[0].0, "ppdesk_signal");
+        assert!(dirs.contains(&("ppdesk_signal".into(), log::LevelFilter::Trace)));
         let (d, dirs) = parse_spec("");
         assert_eq!(d, log::LevelFilter::Info);
         // 更具体的前缀排在前面
         let pos = |t: &str| dirs.iter().position(|x| x.0 == t).unwrap();
         assert!(pos("rtc_dtls") < pos("rtc"));
+        assert!(pos("rtc::peer_connection::handler") < pos("rtc"));
     }
 }

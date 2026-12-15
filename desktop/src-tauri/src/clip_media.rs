@@ -8,10 +8,25 @@
 
 use ppdesk_host::clip::{ClipKind, ClipMedia};
 use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// 系统剪贴板同一时间只让一个线程碰：NSPasteboard 不是线程安全的，被控端每秒轮询、控制端轮询、写入收到的图片 / 文件
+/// 分别在不同的后台线程上，同时读写会崩（SIGSEGV，或 ObjC 抛异常穿过 Rust 栈直接 abort）。Windows 的 OpenClipboard 也只能一个人打开
+static LOCK: Mutex<()> = Mutex::new(());
+
+/// 拿着剪贴板锁执行 f（读写剪贴板的地方都要走这里）；macOS 上再包一层自动释放池，并接住 ObjC 异常（返回 None）
+pub fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    platform::shield(f)
+}
 
 /// 剪贴板序号和类型（阻塞调用，很快）
 pub fn probe() -> (u64, ClipKind) {
-    platform::probe()
+    guarded(platform::probe).unwrap_or((0, ClipKind::None))
+}
+
+fn seq() -> u64 {
+    guarded(platform::seq).unwrap_or(0)
 }
 
 /// 读剪贴板里的图片（RGBA）或文件列表（阻塞调用）
@@ -21,7 +36,7 @@ pub fn read_media(kind: ClipKind) -> Result<ClipMedia, String> {
             let img = with_clipboard(|c| c.get_image()).map_err(|e| format!("读取剪贴板图片失败：{e}"))?;
             Ok(ClipMedia::Image { width: img.width, height: img.height, rgba: img.bytes.into_owned() })
         }
-        ClipKind::Files => Ok(ClipMedia::Files(platform::read_files())),
+        ClipKind::Files => Ok(ClipMedia::Files(guarded(platform::read_files).unwrap_or_default())),
         ClipKind::None => Err("剪贴板里没有图片或文件".into()),
     }
 }
@@ -33,16 +48,16 @@ pub fn write_media(m: ClipMedia) -> Result<u64, String> {
             let data = arboard::ImageData { width, height, bytes: std::borrow::Cow::Owned(rgba) };
             with_clipboard(|c| c.set_image(data.clone())).map_err(|e| format!("写入剪贴板图片失败：{e}"))?;
         }
-        ClipMedia::Files(paths) => platform::write_files(&paths)?,
+        ClipMedia::Files(paths) => guarded(|| platform::write_files(&paths)).unwrap_or_else(|| Err("写入剪贴板文件列表失败".into()))?,
     }
-    Ok(platform::seq())
+    Ok(seq())
 }
 
 /// arboard 偶尔会因为别的程序正占着剪贴板而失败，重试几次（与文字读写相同）
 fn with_clipboard<T>(mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, arboard::Error> {
     let mut last = None;
     for _ in 0..3 {
-        match arboard::Clipboard::new().and_then(|mut c| f(&mut c)) {
+        match guarded(|| arboard::Clipboard::new().and_then(|mut c| f(&mut c))).unwrap_or_else(|| Err(abnormal())) {
             Ok(v) => return Ok(v),
             Err(e) => {
                 last = Some(e);
@@ -53,12 +68,28 @@ fn with_clipboard<T>(mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arb
     Err(last.unwrap_or(arboard::Error::ClipboardNotSupported))
 }
 
+/// guarded 接住了 ObjC 异常时，arboard 调用当作这个错误
+pub fn abnormal() -> arboard::Error {
+    arboard::Error::Unknown { description: "系统剪贴板异常".into() }
+}
+
 #[cfg(target_os = "macos")]
 mod platform {
     use super::*;
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardWriting};
     use objc2_foundation::{NSArray, NSString, NSURL};
+
+    /// 自动释放池（后台线程没有现成的池，autorelease 的对象会一直攒着）+ 接住 ObjC 异常，记一条日志
+    pub fn shield<T>(f: impl FnOnce() -> T) -> Option<T> {
+        objc2::rc::autoreleasepool(|_| match objc2::exception::catch(std::panic::AssertUnwindSafe(f)) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                log::warn!("[main] 系统剪贴板抛出异常 {e:?}");
+                None
+            }
+        })
+    }
 
     pub fn seq() -> u64 {
         NSPasteboard::generalPasteboard().changeCount() as u64
@@ -114,6 +145,10 @@ mod platform {
 #[cfg(windows)]
 mod platform {
     use super::*;
+
+    pub fn shield<T>(f: impl FnOnce() -> T) -> Option<T> {
+        Some(f())
+    }
     use std::os::windows::ffi::OsStrExt;
     use windows::core::BOOL;
     use windows::Win32::Foundation::{GlobalFree, HANDLE, POINT};
@@ -211,6 +246,10 @@ mod platform {
 mod platform {
     use super::*;
 
+    pub fn shield<T>(f: impl FnOnce() -> T) -> Option<T> {
+        Some(f())
+    }
+
     pub fn seq() -> u64 {
         0
     }
@@ -260,5 +299,31 @@ mod tests {
             _ => panic!("应读到文件"),
         }
         let _ = std::fs::remove_file(&f);
+    }
+
+    /// LHZP-3646：几个线程同时轮询 / 读 / 写剪贴板（被控端轮询、控制端轮询、写入收到的图片），不能崩。会改动系统剪贴板，手动运行：
+    /// cargo test -p ppdesk clip_media -- --ignored --test-threads=1
+    #[test]
+    #[ignore = "会改动系统剪贴板，手动运行"]
+    fn concurrent_access_does_not_crash() {
+        let rgba = vec![255u8; 16 * 16 * 4];
+        let hs: Vec<_> = (0..8)
+            .map(|i| {
+                let rgba = rgba.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..300 {
+                        match i % 4 {
+                            0 => drop(probe()),
+                            1 => drop(crate::commands::read_clipboard()),
+                            2 => drop(write_media(ClipMedia::Image { width: 16, height: 16, rgba: rgba.clone() })),
+                            _ => drop(crate::commands::write_clipboard("ppdesk")),
+                        }
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().expect("线程不应 panic");
+        }
     }
 }
