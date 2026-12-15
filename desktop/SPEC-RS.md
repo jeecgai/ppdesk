@@ -411,7 +411,9 @@ trait Encoder: Send {
 - **权限引导（Windows）**：`checkPermissions` 真抓一帧；RDP 断开等情况给出说明（§4.1）。
 - **userData 与配置迁移**：~~沿用 Electron 的 userData 目录~~（**2026-12-03 改**：Rust 先以「PP远程 Rust预览版」与 Electron 版并存发布，
   userData 改为预览版自己的 `<配置目录>/dev.prompt2app.ppdesk.rs`，不读写 Electron 的 `PP远程` 目录，预览版有自己的设备 ID，见 §19；
-  以后 Rust 版接替 Electron 版时再决定是否做一次性导入。以下是原设计，供接替时参考）**沿用 Electron 的 userData 目录**（mac `~/Library/Application Support/PP远程`，Windows `%APPDATA%\PP远程`，M1 在两台真机上确认实际路径），直接读写同一个 `config.json`，升级后**设备 ID、deviceKey、历史设备、设置都不变**。字段与默认值完全相同。
+  以后 Rust 版接替 Electron 版时再决定是否做一次性导入。**2026-12-14 起做一次性导入**（LHZP-3645）：Rust 版第一次启动、自己还没有 config.json 时，
+  复制 Electron 版的 `<配置目录>/PP远程/config.json`，升级后设备 ID、deviceKey、设备名、历史设备、设置不变；已有 config.json 的（之前升级时已换了新 ID）不动；
+  导入后 Electron 版还装着就弹一次提示请用户卸载（两版同 ID，同时运行时后打开的会把先打开的挤下线）。以下是原设计，供接替时参考）**沿用 Electron 的 userData 目录**（mac `~/Library/Application Support/PP远程`，Windows `%APPDATA%\PP远程`，M1 在两台真机上确认实际路径），直接读写同一个 `config.json`，升级后**设备 ID、deviceKey、历史设备、设置都不变**。字段与默认值完全相同。
   - `fixedPassword` 为 `plain:` 前缀时直接用；为 `enc:`（Electron safeStorage 加密）时 Rust 不解密，视为未设置，主界面提示「升级后请重新设置固定密码」。Rust 写入时用系统凭据存储（mac Keychain、Windows DPAPI），在 config 里记 `kc:` / `dpapi:` 前缀；降级回 Electron 时它不认这两个前缀，相当于没有固定密码（临时码不受影响）。
   - WebView 自己的数据目录放 `<userData>/webview/`，不和 Electron 的 Chromium 数据混在一起。
 

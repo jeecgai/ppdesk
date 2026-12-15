@@ -72,6 +72,21 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
     with_data_dir(b, app).build()
 }
 
+/// 刚从 Electron 版导入了设备 ID、而 Electron 版还装着：提示卸载（两版用同一个 ID，同时运行时后打开的会把先打开的挤下线）
+pub fn warn_electron_installed(app: &AppHandle, device_id: &str) {
+    log::info!("[main] 旧版 PP远程 还装着，提示卸载");
+    app.dialog()
+        .message(format!(
+            "已沿用旧版「PP远程」的设备 ID {device_id}，之前收藏了这台电脑的人照常能连。\n\n\
+             旧版「PP远程」还装着。新旧两版用的是同一个 ID，同时运行时后打开的会把先打开的挤下线，\
+             建议卸载旧版（卸载不会删除它的数据），至少关掉旧版的开机自启。"
+        ))
+        .title("请卸载旧版 PP远程")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCustom("知道了".into()))
+        .show(|r| log::info!("[main] 旧版提示框关闭 {r}"));
+}
+
 pub fn show_main(app: &AppHandle) {
     match app.get_webview_window(MAIN) {
         Some(w) => {

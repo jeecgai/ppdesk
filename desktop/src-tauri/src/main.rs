@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tauri::Manager;
 
 /// userData：PPDESK_USER_DATA 覆盖；否则用 Rust 版自己的目录（mac ~/Library/Application Support/dev.prompt2app.ppdesk.rs，
-/// Windows %APPDATA%\dev.prompt2app.ppdesk.rs），**不与 Electron 版的「PP远程」目录共用**：两者同时运行时设备 ID、配置、日志互不干扰
+/// Windows %APPDATA%\dev.prompt2app.ppdesk.rs），**不与 Electron 版的「PP远程」目录共用**；第一次启动时导入 Electron 版的 config.json（见 brand::import_electron_config）
 fn user_data_dir() -> (PathBuf, bool) {
     if let Some(p) = std::env::var_os("PPDESK_USER_DATA").filter(|p| !p.is_empty()) {
         let p = PathBuf::from(p);
@@ -62,6 +62,9 @@ fn main() {
         devflags::describe()
     );
     let start_hidden = std::env::args().any(|a| a == "--hidden");
+    // 从 Electron 版升级：第一次启动时沿用它的设备 ID 和设置（Core 打开 config.json 之前）；Electron 版还装着就提示卸载
+    let imported = if overridden { None } else { dirs::config_dir().and_then(|c| brand::import_electron_config(&c, &user_data)) };
+    let warn_electron = imported.filter(|_| brand::electron_installed());
 
     let core = tauri::async_runtime::block_on(async {
         Core::new(CoreConfig {
@@ -125,6 +128,14 @@ fn main() {
             core_setup.start(tauri_ui);
             update::start(&handle);
             e2e::start(handle.clone());
+            // 等主窗口先显示出来再弹，提示框不被主窗口盖住
+            if let Some(id) = warn_electron.clone() {
+                let h = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    ui::warn_electron_installed(&h, &id);
+                });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

@@ -7,7 +7,7 @@
 //! - Windows：NSIS 安装目录 `%LOCALAPPDATA%\PP远程 Rust`、卸载项 `HKCU\…\Uninstall\PP远程 Rust`、
 //!   开始菜单 / 桌面快捷方式名、AppUserModelID、单实例互斥量（`<identifier>-sim`）、进程名 `PPDeskRS.exe`；
 //! - 两个平台：用户数据目录 `<系统配置目录>/<identifier>`（设备 ID、配置、日志、WebView2 数据都在里面，
-//!   与 Electron 版的 `PP远程` 目录分开，所以 Rust 版有自己的设备 ID）；NSIS 卸载时勾选「删除应用数据」删的也正是这个目录。
+//!   与 Electron 版的 `PP远程` 目录分开；从 Electron 版升级时第一次启动复制它的 config.json，设备 ID 不变，见 [`import_electron_config`]）；NSIS 卸载时勾选「删除应用数据」删的也正是这个目录。
 //!
 //! 0.2.1 起产品名从「PP远程 Rust预览版」改为「PP远程 Rust」；0.2.10 起 Rust 版成为主推版本，产品名改为
 //! 「PPDesk PP远程」（英文名在前，与组织命名规范一致，不再带 Rust 后缀）。identifier、可执行文件名、
@@ -49,6 +49,45 @@ pub fn display_version() -> String {
 /// 默认用户数据目录：`<系统配置目录>/<DATA_DIR_NAME>`（mac `~/Library/Application Support/…`，Windows `%APPDATA%\…`）
 pub fn default_user_data(config_dir: &Path) -> PathBuf {
     config_dir.join(DATA_DIR_NAME)
+}
+
+/// Electron 版的用户数据目录名（Electron 按 productName「PP远程」取 userData）
+pub const ELECTRON_DATA_DIR_NAME: &str = "PP远程";
+
+/// 从 Electron 版升级（LHZP-3645）：Rust 版还没有自己的 config.json、Electron 版的有，就复制过来，
+/// 设备 ID、deviceKey、设备名、历史设备、设置都沿用，升级后 ID 不变（`enc:` 的固定密码 / 记住的密码 Rust 版解不开，读取时丢弃）。
+/// 只在第一次启动时发生：已经有 config.json 的（包括之前升级时已经换了新 ID 的）不动。返回导入的设备 ID
+pub fn import_electron_config(config_dir: &Path, user_data: &Path) -> Option<String> {
+    let dst = user_data.join("config.json");
+    if dst.exists() {
+        return None;
+    }
+    let src = config_dir.join(ELECTRON_DATA_DIR_NAME).join("config.json");
+    let text = std::fs::read_to_string(&src).ok()?;
+    let id = serde_json::from_str::<serde_json::Value>(&text).ok()?.get("deviceId")?.as_str()?.to_string();
+    if let Err(e) = std::fs::create_dir_all(user_data).and_then(|_| std::fs::write(&dst, &text)) {
+        log::warn!("[main] 导入旧版 PP远程 的配置失败 {e}");
+        return None;
+    }
+    log::info!("[main] 已导入旧版 PP远程 的配置（{}），设备 ID {id}", src.display());
+    Some(id)
+}
+
+/// Electron 版是否还装着（导入后两版共用一个 ID，同时运行会互相挤下线，需要提示卸载）
+pub fn electron_installed() -> bool {
+    let mut apps: Vec<PathBuf> = Vec::new();
+    if cfg!(target_os = "macos") {
+        apps.push(PathBuf::from("/Applications/PP远程.app"));
+        if let Some(h) = dirs::home_dir() {
+            apps.push(h.join("Applications/PP远程.app"));
+        }
+    } else if let Some(l) = dirs::data_local_dir() {
+        // electron-builder 按用户安装的一键安装包：%LOCALAPPDATA%\Programs\<产品名或包名>\PP远程.exe
+        for d in [ELECTRON_DATA_DIR_NAME, "ppdesk"] {
+            apps.push(l.join("Programs").join(d).join("PP远程.exe"));
+        }
+    }
+    apps.iter().any(|p| p.exists())
 }
 
 #[cfg(test)]
@@ -93,6 +132,30 @@ mod tests {
         // Bundle ID 不能是 Electron 的前缀扩展之外的同名（单实例 / TCC / WebKit 数据都按它）
         assert_ne!(IDENTIFIER, ELECTRON_APP_ID);
         assert_ne!(DATA_DIR_NAME, ELECTRON_PRODUCT);
+    }
+
+    /// LHZP-3645：从 Electron 版升级时第一次启动沿用它的 config.json；Rust 版已有自己的就不动
+    #[test]
+    fn import_electron_config_only_once() {
+        let base = std::env::temp_dir().join(format!("ppdesk-import-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let el = base.join(ELECTRON_DATA_DIR_NAME);
+        let rs = default_user_data(&base);
+        // 两边都没有：什么也不做
+        assert_eq!(import_electron_config(&base, &rs), None);
+        assert!(!rs.join("config.json").exists());
+        // 只有 Electron 的：原样复制，返回它的 ID
+        std::fs::create_dir_all(&el).unwrap();
+        let old = r#"{"deviceId":"163678864","deviceKey":"0123456789abcdef0123456789abcdef","deviceName":"Tomato","devices":[]}"#;
+        std::fs::write(el.join("config.json"), old).unwrap();
+        assert_eq!(import_electron_config(&base, &rs).as_deref(), Some("163678864"));
+        assert_eq!(std::fs::read_to_string(rs.join("config.json")).unwrap(), old);
+        // Rust 版已有自己的（之前升级时已换了新 ID）：不再覆盖
+        let mine = r#"{"deviceId":"948253737"}"#;
+        std::fs::write(rs.join("config.json"), mine).unwrap();
+        assert_eq!(import_electron_config(&base, &rs), None);
+        assert_eq!(std::fs::read_to_string(rs.join("config.json")).unwrap(), mine);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
