@@ -1,0 +1,7 @@
+/* macOS 权限说明（英文系统显示）；中文见 ../zh-Hans.lproj，与 Info.plist 的默认值一致。 */
+"NSScreenCaptureUsageDescription" = "PPDesk needs Screen Recording to send this computer's screen to the partner who is helping you.";
+"NSAppleEventsUsageDescription" = "PPDesk needs to control the keyboard and mouse so your partner can operate this computer remotely.";
+"NSAccessibilityUsageDescription" = "PPDesk needs Accessibility permission so your partner can use this computer's keyboard and mouse remotely.";
+"NSLocalNetworkUsageDescription" = "PPDesk needs Local Network access to connect directly to computers on the same network for a smoother picture and lower latency. Without it, connections go through a relay server.";
+/* 菜单栏最左边加粗的应用名（macOS 用 CFBundleName）：英文系统显示 PPDesk */
+"CFBundleName" = "PPDesk";

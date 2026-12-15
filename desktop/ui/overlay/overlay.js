@@ -11,6 +11,8 @@
 
   var ED = window.ppdesk;
   var R = window.EDRtc;
+  // 界面文案翻译（见 common/i18n.js）
+  var t = window.I18N.t;
   var $ = function (id) { return document.getElementById(id); };
 
   var sessions = [];
@@ -50,13 +52,17 @@
     mini.classList.remove('hidden');
     var multi = sessions.length > 1;
     bar.classList.toggle('single', !multi);
-    $('count').textContent = sessions.length + ' 个会话';
+    $('count').textContent = t('{n} 个会话', { n: sessions.length });
     $('mini-count').textContent = multi ? String(sessions.length) : '';
-    var who = '设备 <b>' + R.escapeHtml(R.formatId(s.peerId) || '未知') + '</b>' +
-      (s.peerName ? '（<span class="name">' + R.escapeHtml(s.peerName) + '</span>）' : ' ');
-    $('text').innerHTML = notice ? '<span class="notice">' + R.escapeHtml(notice) + '</span>' : who + '正在远程控制本机';
-    $('text').title = (R.formatId(s.peerId) || '') + (s.peerName ? '（' + s.peerName + '）' : '') + ' 正在远程控制本机';
-    $('disconnect').title = '断开 ' + (R.formatId(s.peerId) || '该设备') + ' 的远程控制';
+    // 设备 ID / 名字带 HTML 标签：数据先转义，标签由代码拼在占位符上，词典里只有文字
+    var idHtml = '<b>' + R.escapeHtml(R.formatId(s.peerId) || t('未知')) + '</b>';
+    var who = s.peerName ?
+      t('设备 {id}（{name}）正在远程控制本机', { id: idHtml, name: '<span class="name">' + R.escapeHtml(s.peerName) + '</span>' }) :
+      t('设备 {id} 正在远程控制本机', { id: idHtml });
+    $('text').innerHTML = notice ? '<span class="notice">' + R.escapeHtml(notice) + '</span>' : who;
+    var peerId = R.formatId(s.peerId) || '';
+    $('text').title = s.peerName ? t('{id}（{name}）正在远程控制本机', { id: peerId, name: s.peerName }) : t('{id} 正在远程控制本机', { id: peerId });
+    $('disconnect').title = t('断开 {id} 的远程控制', { id: R.formatId(s.peerId) || t('该设备') });
     tick();
   }
 
@@ -135,9 +141,16 @@
     try { ED.disconnect(s.connId); } catch (e) { console.error(e); }
     setTimeout(function () { $('disconnect').disabled = false; }, 800);
   });
-  // 托盘叫法：mac 是「菜单栏」，Windows 是「任务栏右下角托盘」
-  var trayName = ED && ED.platform === 'mac' ? '菜单栏' : '任务栏右下角托盘';
-  $('hide').title = '隐藏提示条（也可右键提示条）：本次远控期间不再显示，' + trayName + '的 PP远程 图标会显示「远控中」，可在它的菜单里重新显示或断开';
+  // 随语言变化的静态文字：页面标题、「隐藏」按钮提示。托盘叫法：mac 是「菜单栏」，Windows 是「任务栏右下角托盘」
+  function applyStaticTexts() {
+    var trayName = ED && ED.platform === 'mac' ? t('菜单栏') : t('任务栏右下角托盘');
+    $('hide').title = t('隐藏提示条（也可右键提示条）：本次远控期间不再显示，{tray}的 PP远程 图标会显示「远控中」，可在它的菜单里重新显示或断开', { tray: trayName });
+    document.title = t('PP远程');
+  }
+  applyStaticTexts();
+  if (window.I18N && typeof window.I18N.onChange === 'function') {
+    window.I18N.onChange(function () { applyStaticTexts(); render(); });
+  }
   $('hide').addEventListener('click', function () {
     try { ED.hide(); } catch (e) { console.error(e); }
   });

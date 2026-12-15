@@ -7,6 +7,7 @@
 //! 被控端媒体管线等副作用记成 [`Effect`]，由外层（Tauri 壳 / 测试）按顺序执行。
 //! 信令发送需要返回值（是否发出），所以通过 [`Transport`] 同步调用。
 
+use crate::i18n::{is_en, pick, tr};
 use crate::store::{js_len, js_slice, Store};
 use ppdesk_auth as auth;
 use ppdesk_auth::{HostSecret, SessionKey, VerifyType};
@@ -35,7 +36,21 @@ const RESERVED_KINDS: [&str; 3] = ["challenge", "auth", "auth-result"];
 pub const VIEWER_KINDS: [&str; 3] = ["answer", "ice", "hangup"];
 pub const HOST_KINDS: [&str; 3] = ["offer", "ice", "hangup"];
 /// 原生控制端出错结束时交给页面的原因（页面没有对应的代码，按「原因：…」原样显示）
-pub const NATIVE_FAILED_REASON: &str = "本机画面解码出错，已改用兼容播放模式，请点击「重新连接」";
+pub fn native_failed_reason() -> &'static str {
+    pick(
+        "本机画面解码出错，已改用兼容播放模式，请点击「重新连接」",
+        "This computer failed to decode the picture, so compatible playback is used. Click \"Reconnect\".",
+    )
+}
+
+/// 提示框里的对方：有名字时「名字（ID）」（英文「名字 (ID)」），没有名字只写 ID
+pub fn peer_label(name: &str, id: &str) -> String {
+    match (name.is_empty(), is_en()) {
+        (true, _) => id.to_string(),
+        (false, false) => format!("{name}（{id}）"),
+        (false, true) => format!("{name} ({id})"),
+    }
+}
 
 /// 信令发送（同步：返回是否已交给已打开的 WebSocket）
 pub trait Transport: Send + Sync {
@@ -516,13 +531,13 @@ impl SessionManager {
     pub fn connect(&mut self, target_id: &str) -> Value {
         let id: String = target_id.chars().filter(|c| !auth::is_js_space(*c)).collect();
         if !crate::store::is_device_id(&id) {
-            return json!({"ok": false, "error": "设备 ID 应为 9 位数字"});
+            return json!({"ok": false, "error": pick("设备 ID 应为 9 位数字", "Device ID must be 9 digits")});
         }
         if Some(&id) == self.store.data.device_id.as_ref() {
-            return json!({"ok": false, "error": "不能远程控制本机"});
+            return json!({"ok": false, "error": pick("不能远程控制本机", "Cannot remote control this computer")});
         }
         if !self.transport.online() {
-            return json!({"ok": false, "error": "尚未连接到服务器，请稍后再试"});
+            return json!({"ok": false, "error": pick("尚未连接到服务器，请稍后再试", "Not connected to the server yet. Try again later.")});
         }
         if let Some(c) = self.controllers.iter().find(|c| c.peer_id == id && c.state != CState::Ended) {
             let label = c.label.clone();
@@ -544,7 +559,7 @@ impl SessionManager {
         }
         let pending = self.controllers.iter().filter(|c| matches!(c.state, CState::Connecting | CState::Auth)).count();
         if pending >= MAX_CONTROLLER_PENDING {
-            return json!({"ok": false, "error": "同时发起的连接过多，请稍后再试"});
+            return json!({"ok": false, "error": pick("同时发起的连接过多，请稍后再试", "Too many connections in progress. Try again later.")});
         }
         let known = self.store.find_device(&id).cloned();
         let conn_id = new_uuid();
@@ -575,7 +590,10 @@ impl SessionManager {
             relay_full: false,
         });
         self.fx(Effect::OpenViewer {
-            label, conn_id: conn_id.clone(), peer_id: id.clone(), title: format!("远程控制 {}", fmt_id(&id))
+            label,
+            conn_id: conn_id.clone(),
+            peer_id: id.clone(),
+            title: tr("远程控制 {id}", "Remote control {id}", &[("id", fmt_id(&id).as_str())]),
         });
         self.start_controller_connect(&conn_id);
         json!({"ok": true})
@@ -1004,7 +1022,7 @@ impl SessionManager {
         }
         log::error!("[session] 原生控制端出错，结束连接 {conn_id}：{detail}");
         self.send_bye(conn_id, "viewer-error");
-        self.end_controller(conn_id, NATIVE_FAILED_REASON, true);
+        self.end_controller(conn_id, native_failed_reason(), true);
     }
 
     fn stop_native(&mut self, i: usize) {
@@ -1101,13 +1119,18 @@ impl SessionManager {
         }
         if !c.close_prompt {
             c.close_prompt = true;
-            let who = if c.peer_name.is_empty() { fmt_id(&c.peer_id) } else { format!("{}（{}）", c.peer_name, fmt_id(&c.peer_id)) };
+            let who = peer_label(&c.peer_name, &fmt_id(&c.peer_id));
             let detail = if self.opts.platform == "win" {
-                "Alt+F4 等系统快捷键会作用在本机窗口；要关闭对方的窗口，请用工具栏「快捷键」菜单发送。".to_string()
+                pick(
+                    "Alt+F4 等系统快捷键会作用在本机窗口；要关闭对方的窗口，请用工具栏「快捷键」菜单发送。",
+                    "System shortcuts such as Alt+F4 act on this computer's windows. To close a window on the other side, use the Shortcuts menu on the toolbar.",
+                )
+                .to_string()
             } else {
                 String::new()
             };
-            self.fx(Effect::AskViewerClose { label: label.into(), message: format!("要断开与 {who} 的远程控制吗？"), detail });
+            let message = tr("要断开与 {who} 的远程控制吗？", "Disconnect remote control with {who}?", &[("who", who.as_str())]);
+            self.fx(Effect::AskViewerClose { label: label.into(), message, detail });
         }
         true
     }
@@ -1378,17 +1401,21 @@ impl SessionManager {
             h.confirm_seq += 1;
             h.pending = Some(result);
             let seq = h.confirm_seq;
-            let who = format!(
-                "设备 {}{}",
-                fmt_id(&h.peer_id),
-                if h.peer_name.is_empty() { String::new() } else { format!("（{}）", h.peer_name) }
-            );
+            let who = if h.peer_name.is_empty() {
+                tr("设备 {id}", "Device {id}", &[("id", fmt_id(&h.peer_id).as_str())])
+            } else {
+                tr("设备 {id}（{name}）", "Device {id} ({name})", &[("id", fmt_id(&h.peer_id).as_str()), ("name", h.peer_name.as_str())])
+            };
             self.fx(Effect::AskConfirm {
                 conn_id: conn_id.into(),
                 seq,
-                title: "远程控制请求".into(),
-                message: format!("{who} 请求远程控制本机，是否允许？"),
-                detail: "30 秒内未响应将自动拒绝。".into(),
+                title: pick("远程控制请求", "Remote control request").into(),
+                message: tr(
+                    "{who} 请求远程控制本机，是否允许？",
+                    "{who} wants to remote control this computer. Allow?",
+                    &[("who", who.as_str())],
+                ),
+                detail: pick("30 秒内未响应将自动拒绝。", "No response within 30 seconds will be denied automatically.").into(),
             });
             self.fx(Effect::Schedule(CONFIRM_TIMEOUT_MS, Timer::Confirm(conn_id.into(), seq)));
             return;

@@ -5,6 +5,9 @@
 (function () {
   'use strict';
 
+  // 界面文字翻译（见 common/i18n.js）：t('中文') 查英文词典，tc('语境', '中文') 按语境查
+  const { t, tc } = window.I18N;
+
   var ED = window.ppdesk;
   var R = window.EDRtc;
   var $ = function (id) { return document.getElementById(id); };
@@ -114,6 +117,16 @@
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, ms || 3000);
   }
 
+  /**
+   * 被控端发来的提示（toast、文件保存结果、分辨率结果、SSH 配对结果）：新版带 code（和可选 args）时，
+   * 英文界面若词典里有 peer::code 词条就用英文；否则用 fallback（中文原文；旧版被控端只发 msg）。
+   */
+  function peerText(code, args, fallback) {
+    return code && window.I18N.isEn && window.I18N.has('peer::' + code) ? tc('peer', code, args) : fallback;
+  }
+  /** 工具栏 / 菜单里的短标签（画质、清晰度等）：含中文才查词典，纯英文或数字原样显示 */
+  function tl(s) { return /[㐀-鿿]/.test(String(s)) ? t(s) : s; }
+
   function banner(msg) {
     var b = $('banner');
     if (msg) { b.textContent = msg; b.classList.add('show'); }
@@ -133,19 +146,19 @@
   /** 工具栏只放设备名（没有名字时放 ID），完整的名字和 ID 在悬停提示里 */
   function renderPeerName() {
     $('tb-peer-name').textContent = st.hostName || R.formatId(st.peerId);
-    $('tb-peer').title = '对方设备：' + peerLabel();
+    $('tb-peer').title = t('对方设备：{name}', { name: peerLabel() });
   }
 
   function peerLabel() {
     var id = R.formatId(st.peerId);
-    return st.hostName ? st.hostName + '（' + id + '）' : id;
+    return st.hostName ? t('{name}（{id}）', { name: st.hostName, id: id }) : id;
   }
 
   function updateTitle(prefix) {
     // 应用名由壳提供（Rust 版为「PP远程 Rust」，窗口标题与 Electron 版区分开）
-    var t = (prefix ? prefix + ' - ' : '') + peerLabel() + ' - ' + ((ED && ED.appName) || 'PP远程');
-    try { ED.setTitle(t); } catch (e) { /* ignore */ }
-    document.title = t;
+    var title = (prefix ? prefix + ' - ' : '') + peerLabel() + ' - ' + ((ED && ED.appName) || t('PP远程'));
+    try { ED.setTitle(title); } catch (e) { /* ignore */ }
+    document.title = title;
   }
 
   function sendCtrl(obj) { return R.sendJson(st.ctrl, obj); }
@@ -158,51 +171,52 @@
 
   // ================================================================ 结束原因
 
+  /** 结束原因：标题和说明在显示时才 t()（映射表放在函数里求值，切换语言后取到的是当前语言） */
   function reasonInfo(reason, extra) {
     var r = String(reason || '');
     var map = {
-      offline: ['对方设备不在线', '请确认对方已打开PP远程，并且设备 ID 输入正确。'],
-      self: ['不能远程控制本机', '请输入远控伙伴的设备 ID。', 'noretry'],
-      'rate-limited': ['连接请求过于频繁', '请稍等一分钟后再试。'],
-      invalid: ['设备 ID 无效', '请检查伙伴的 9 位设备 ID。', 'noretry'],
-      disabled: ['对方未开启远程协助', '请让对方在「开始协助」页打开「允许他人远程协助」开关。'],
-      rejected: ['对方拒绝了本次远程控制请求', '对方未在 30 秒内同意，或点击了拒绝。'],
-      locked: ['验证失败次数过多', '为保障安全，请 10 分钟后再试。'],
-      'too-many': ['验证码错误次数过多', '本次连接已结束，请向对方确认验证码后重新连接。'],
-      'ice-failed': ['无法建立点对点连接', '无法建立点对点连接，可能需要配置 TURN 服务器。\n双方网络可能都处于严格的 NAT / 防火墙之后。'],
-      'ice-timeout': ['无法建立点对点连接', '无法建立点对点连接，可能需要配置 TURN 服务器。'],
-      'network-lost': ['网络连接已中断', '与对方的连接已断开，请检查网络后重新连接。'],
-      'peer-offline': ['对方已离线', '对方设备与服务器的连接已断开。'],
-      'peer-closed': ['对方已结束远程控制', ''],
-      'host-closed': ['对方已结束远程控制', ''],
-      'capture-failed': ['对方无法共享屏幕', 'Mac 需要授予「屏幕录制」权限；Windows 通过远程桌面登录时，断开或最小化远程桌面窗口后也无法抓屏。'],
-      'capture-ended': ['对方屏幕共享已停止', ''],
-      'host-error': ['对方会话启动失败', '请稍后重新连接。'],
-      timeout: ['连接超时', '服务器长时间没有响应，请检查网络后重试。'],
-      'verify-timeout': ['验证超时', '对方长时间没有响应。'],
-      'no-offer': ['对方没有响应', '验证已通过，但对方没有发送画面。'],
-      'session-missing': ['会话已结束', '请回到主界面重新发起连接。', 'noretry'],
-      kicked: ['本机已在其他地方登录', ''],
-      'server-offline': ['未连接到服务器', '本机与信令服务器的连接已断开，请检查网络或服务器地址。'],
-      insecure: ['连接存在安全风险，已中止', '对方的身份或加密指纹校验失败，可能有人在中间拦截或篡改连接。\n请确认网络和信令服务器可信后再试。'],
-      'host-disabled': ['对方已关闭远程协助', '对方关闭了「允许他人远程协助」，本次远程控制已结束。'],
-      'too-many-sessions': ['同时控制的设备过多', '请先断开一些正在进行的远程控制后再试。'],
-      'relay-full': ['免费服务器使用人数已满', '双方网络无法直接连通，需要经服务器中转，而官方免费服务器的中转名额已满，请稍后再试。\n也可以自己搭建服务器（免费开源，一条命令部署），搭好后在主界面「设置 → 信令服务器地址」里填入自己的地址。'],
-      'server-full': ['免费服务器使用人数已满', '官方免费服务器同时使用的人数已达上限，请稍后再试。\n也可以自己搭建服务器（免费开源，一条命令部署），搭好后在主界面「设置 → 信令服务器地址」里填入自己的地址。'],
-      busy: ['对方正忙', '对方同时被远程控制的会话已达上限，请稍后再试。'],
-      'host-disconnected': ['对方已结束远程控制', '对方在悬浮条上点击了「断开」。'],
-      'host-crashed': ['对方会话异常退出', '请重新连接。'],
-      closed: ['对方已结束远程控制', '']
+      offline: [t('对方设备不在线'), t('请确认对方已打开PP远程，并且设备 ID 输入正确。')],
+      self: [t('不能远程控制本机'), t('请输入远控伙伴的设备 ID。'), 'noretry'],
+      'rate-limited': [t('连接请求过于频繁'), t('请稍等一分钟后再试。')],
+      invalid: [t('设备 ID 无效'), t('请检查伙伴的 9 位设备 ID。'), 'noretry'],
+      disabled: [t('对方未开启远程协助'), t('请让对方在「开始协助」页打开「允许他人远程协助」开关。')],
+      rejected: [t('对方拒绝了本次远程控制请求'), t('对方未在 30 秒内同意，或点击了拒绝。')],
+      locked: [t('验证失败次数过多'), t('为保障安全，请 10 分钟后再试。')],
+      'too-many': [t('验证码错误次数过多'), t('本次连接已结束，请向对方确认验证码后重新连接。')],
+      'ice-failed': [t('无法建立点对点连接'), t('无法建立点对点连接，可能需要配置 TURN 服务器。\n双方网络可能都处于严格的 NAT / 防火墙之后。')],
+      'ice-timeout': [t('无法建立点对点连接'), t('无法建立点对点连接，可能需要配置 TURN 服务器。')],
+      'network-lost': [t('网络连接已中断'), t('与对方的连接已断开，请检查网络后重新连接。')],
+      'peer-offline': [t('对方已离线'), t('对方设备与服务器的连接已断开。')],
+      'peer-closed': [t('对方已结束远程控制'), ''],
+      'host-closed': [t('对方已结束远程控制'), ''],
+      'capture-failed': [t('对方无法共享屏幕'), t('Mac 需要授予「屏幕录制」权限；Windows 通过远程桌面登录时，断开或最小化远程桌面窗口后也无法抓屏。')],
+      'capture-ended': [t('对方屏幕共享已停止'), ''],
+      'host-error': [t('对方会话启动失败'), t('请稍后重新连接。')],
+      timeout: [t('连接超时'), t('服务器长时间没有响应，请检查网络后重试。')],
+      'verify-timeout': [t('验证超时'), t('对方长时间没有响应。')],
+      'no-offer': [t('对方没有响应'), t('验证已通过，但对方没有发送画面。')],
+      'session-missing': [t('会话已结束'), t('请回到主界面重新发起连接。'), 'noretry'],
+      kicked: [t('本机已在其他地方登录'), ''],
+      'server-offline': [t('未连接到服务器'), t('本机与信令服务器的连接已断开，请检查网络或服务器地址。')],
+      insecure: [t('连接存在安全风险，已中止'), t('对方的身份或加密指纹校验失败，可能有人在中间拦截或篡改连接。\n请确认网络和信令服务器可信后再试。')],
+      'host-disabled': [t('对方已关闭远程协助'), t('对方关闭了「允许他人远程协助」，本次远程控制已结束。')],
+      'too-many-sessions': [t('同时控制的设备过多'), t('请先断开一些正在进行的远程控制后再试。')],
+      'relay-full': [t('免费服务器使用人数已满'), t('双方网络无法直接连通，需要经服务器中转，而官方免费服务器的中转名额已满，请稍后再试。\n也可以自己搭建服务器（免费开源，一条命令部署），搭好后在主界面「设置 → 信令服务器地址」里填入自己的地址。')],
+      'server-full': [t('免费服务器使用人数已满'), t('官方免费服务器同时使用的人数已达上限，请稍后再试。\n也可以自己搭建服务器（免费开源，一条命令部署），搭好后在主界面「设置 → 信令服务器地址」里填入自己的地址')],
+      busy: [t('对方正忙'), t('对方同时被远程控制的会话已达上限，请稍后再试。')],
+      'host-disconnected': [t('对方已结束远程控制'), t('对方在悬浮条上点击了「断开」。')],
+      'host-crashed': [t('对方会话异常退出'), t('请重新连接。')],
+      closed: [t('对方已结束远程控制'), '']
     };
     if (r === 'capture-failed' && st.hostPlatform === 'win') {
-      map[r] = ['对方电脑没有可显示的桌面', '对方电脑是通过远程桌面（RDP）登录的，远程桌面断开后 Windows 会停止输出画面。\n请对方重新打开远程桌面；以后断开时，改用 PP远程 托盘菜单里的「断开远程桌面（保持可被远控）」。'];
+      map[r] = [t('对方电脑没有可显示的桌面'), t('对方电脑是通过远程桌面（RDP）登录的，远程桌面断开后 Windows 会停止输出画面。\n请对方重新打开远程桌面；以后断开时，改用 PP远程 托盘菜单里的「断开远程桌面（保持可被远控）」。')];
     } else if (r === 'capture-failed' && st.hostPlatform === 'mac') {
-      map[r] = ['对方无法共享屏幕', '对方 Mac 尚未给 PP远程 授予「屏幕录制」权限。'];
+      map[r] = [t('对方无法共享屏幕'), t('对方 Mac 尚未给 PP远程 授予「屏幕录制」权限。')];
     }
     var hit = map[r];
     if (!hit) {
-      if (/user|disconnect|closed|hangup|bye/i.test(r)) hit = ['对方已结束远程控制', ''];
-      else hit = ['连接已断开', r ? '原因：' + r : ''];
+      if (/user|disconnect|closed|hangup|bye/i.test(r)) hit = [t('对方已结束远程控制'), ''];
+      else hit = [t('连接已断开'), r ? t('原因：{reason}', { reason: r }) : ''];
     }
     return { title: hit[0], detail: extra || hit[1], retry: hit[2] !== 'noretry' };
   }
@@ -231,7 +245,7 @@
     $('ended-icon').innerHTML = normalEnd ? ICONS.info : ICONS.error;
     $('ended-icon').classList.toggle('info', normalEnd);
     $('btn-reconnect').style.display = info.retry ? '' : 'none';
-    updateTitle(wasStreaming ? '已断开' : info.title);
+    updateTitle(wasStreaming ? t('已断开') : info.title);
     if (st.fullscreen) setFullScreen(false);
     // Rust 版：对方正常结束时关窗回到主界面（主界面提示「对方已结束远程控制」），与自己点「断开」的行为一致
     if (opts.fromPeer && normalEnd && ED.backToMainOnEnd) {
@@ -250,7 +264,7 @@
     renderRemoteCursor();
     cancelAnimationFrame(st.rafId);
     st.rafId = 0;
-    failPendingTransfers('连接已断开');
+    failPendingTransfers(t('连接已断开'));
     var pc = st.pc;
     st.pc = null;
     if (pc) {
@@ -294,7 +308,7 @@
   function refreshSubmit() {
     var code = normalizeCode(codeInput.value);
     codeSubmit.disabled = st.verifying || !st.hasChallenge || code.length < 6;
-    codeSubmit.textContent = st.verifying ? '验证中…' : '连接';
+    codeSubmit.textContent = st.verifying ? t('验证中…') : t('连接');
     codeInput.disabled = st.verifying;
   }
 
@@ -327,7 +341,7 @@
   function submitCode() {
     var code = normalizeCode(codeInput.value);
     if (st.verifying || !st.hasChallenge) return;
-    if (code.length < 6) { setAuthMsg('请输入 8 位验证码'); return; }
+    if (code.length < 6) { setAuthMsg(t('请输入 8 位验证码')); return; }
     st.verifying = true;
     st.hasChallenge = false;   // 每个 challenge 只能用一次，失败后对方会发新的
     setAuthMsg('');
@@ -338,12 +352,12 @@
     } catch (err) {
       st.verifying = false;
       st.hasChallenge = true;
-      setAuthMsg('提交失败：' + (err && err.message ? err.message : err));
+      setAuthMsg(t('提交失败：{msg}', { msg: err && err.message ? err.message : err }));
       refreshSubmit();
       return;
     }
     setTimer('confirmHint', function () {
-      if (st.verifying) setAuthMsg('验证码已提交，正在等待对方确认…', true);
+      if (st.verifying) setAuthMsg(t('验证码已提交，正在等待对方确认…'), true);
     }, 2500);
     setTimer('verify', function () { if (st.verifying) end('verify-timeout'); }, VERIFY_TIMEOUT);
   }
@@ -361,17 +375,17 @@
       st.verifying = true;
       st.autoAuth = true;
       setPhase('waiting');
-      $('waiting-title').textContent = '正在使用保存的密码连接…';
+      $('waiting-title').textContent = t('正在使用保存的密码连接…');
       $('waiting-sub').textContent = st.hostName || R.formatId(st.peerId);
-      updateTitle('连接中');
+      updateTitle(t('连接中'));
       setTimer('verify', function () { if (st.verifying) end('verify-timeout'); }, VERIFY_TIMEOUT);
       return;
     }
     if (st.phase === 'connecting' || st.phase === 'waiting') {
       setPhase('auth');
-      $('auth-host-name').textContent = st.hostName || '远程设备';
+      $('auth-host-name').textContent = st.hostName || t('远程设备');
       $('auth-platform-icon').innerHTML = ICONS[st.hostPlatform] || ICONS.other;
-      updateTitle('输入验证码');
+      updateTitle(t('输入验证码'));
       setTimeout(function () { codeInput.focus(); }, 30);
     }
     // 收到新 challenge（首次或验证失败后）都允许再次提交
@@ -389,9 +403,9 @@
     if (data.ok) {
       st.autoAuth = false;
       setPhase('waiting');
-      $('waiting-title').textContent = '验证通过，正在等待对方画面…';
-      $('waiting-sub').textContent = '正在建立点对点连接';
-      updateTitle('连接中');
+      $('waiting-title').textContent = t('验证通过，正在等待对方画面…');
+      $('waiting-sub').textContent = t('正在建立点对点连接');
+      updateTitle(t('连接中'));
       try {
         ED.rememberDevice({ id: st.peerId, name: st.hostName || R.formatId(st.peerId), platform: st.hostPlatform || '' });
       } catch (e) { /* ignore */ }
@@ -406,12 +420,12 @@
       if (isFinite(remaining) && remaining <= 0) { end('too-many', { fromPeer: true }); return; }
       if (st.phase !== 'auth') {
         setPhase('auth');
-        $('auth-host-name').textContent = st.hostName || '远程设备';
+        $('auth-host-name').textContent = st.hostName || t('远程设备');
         $('auth-platform-icon').innerHTML = ICONS[st.hostPlatform] || ICONS.other;
-        updateTitle('输入验证码');
+        updateTitle(t('输入验证码'));
       }
-      if (data.savedInvalid || wasAuto) setAuthMsg('保存的密码已失效（对方可能改了密码），已清除，请重新输入');
-      else setAuthMsg(isFinite(remaining) ? '验证码错误，还可以尝试 ' + remaining + ' 次' : '验证码错误，请重新输入');
+      if (data.savedInvalid || wasAuto) setAuthMsg(t('保存的密码已失效（对方可能改了密码），已清除，请重新输入'));
+      else setAuthMsg(isFinite(remaining) ? t('验证码错误，还可以尝试 {n} 次', { n: remaining }) : t('验证码错误，请重新输入'));
       refreshSubmit();
       codeInput.focus();
       codeInput.select();
@@ -438,7 +452,7 @@
         if (m) out.push(m[1].toLowerCase() + (m[2] ? ':' + m[2].toLowerCase() : ''));
       });
     });
-    return out.join(' ') || '无';
+    return out.join(' ') || '无'; // i18n-ignore
   }
 
   async function onOffer(data) {
@@ -451,7 +465,7 @@
     var iceServers = session && Array.isArray(session.iceServers) ? session.iceServers : [];
     if (session && session.relayFull) st.relayFull = true;
     if (st.relayFull) iceServers = R.withoutTurn(iceServers);
-    vlog('收到 offer，开始建立连接；ICE 服务器', iceServersText(iceServers));
+    vlog('收到 offer，开始建立连接；ICE 服务器', iceServersText(iceServers)); // i18n-ignore
     var pcCfg = { iceServers: iceServers };
     if (session && session.iceTransportPolicy === 'relay') pcCfg.iceTransportPolicy = 'relay'; // 测试开关 PPDESK_RELAY_ONLY
     var pc = new RTCPeerConnection(pcCfg);
@@ -482,19 +496,19 @@
       }
     };
     pc.onicegatheringstatechange = function () {
-      if (pc.iceGatheringState === 'complete') vlog('[ICE] 本地候选收集完成', since(), gathered.join(' ') || '无');
+      if (pc.iceGatheringState === 'complete') vlog('[ICE] 本地候选收集完成', since(), gathered.join(' ') || '无'); // i18n-ignore
     };
     var iceErrors = 0;
     pc.onicecandidateerror = function (e) {
       if (++iceErrors > 6) return;
-      vlog('[ICE] 候选收集出错', since(), (e && e.url) || '', (e && e.errorCode) || '', (e && e.errorText) || '');
+      vlog('[ICE] 候选收集出错', since(), (e && e.url) || '', (e && e.errorCode) || '', (e && e.errorText) || ''); // i18n-ignore
     };
     pc.oniceconnectionstatechange = function () { vlog('iceConnectionState', pc.iceConnectionState, since()); };
     pc.onconnectionstatechange = onConnectionState;
 
     setTimer('ice', function () {
       if (st.pc !== pc || st.connected) return;
-      logIceNow(pc, '连接超时');
+      logIceNow(pc, '连接超时'); // i18n-ignore
       end('ice-failed');
     }, ICE_TIMEOUT);
 
@@ -504,10 +518,10 @@
       var answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       ED.sendSignal({ kind: 'answer', sdp: pc.localDescription.sdp });
-      vlog('已发送 answer', since());
+      vlog('已发送 answer', since()); // i18n-ignore
     } catch (e) {
       console.error('[viewer] 处理 offer 失败', e);
-      if (st.pc === pc) end('ice-failed', { detail: '协商失败：' + (e && e.message ? e.message : e) });
+      if (st.pc === pc) end('ice-failed', { detail: t('协商失败：{msg}', { msg: e && e.message ? e.message : e }) });
     }
   }
 
@@ -535,21 +549,21 @@
       clearTimer('disconnect');
       banner('');
       document.querySelector('.tb-peer').classList.remove('warn');
-      if (st.phase === 'waiting') $('waiting-sub').textContent = '已连接，正在接收画面…';
+      if (st.phase === 'waiting') $('waiting-sub').textContent = t('已连接，正在接收画面…');
       if (!st.sampler) {
         st.sampler = R.createStatsSampler(pc, 'inbound', onStats, 1000);
         st.sampler.start();
       }
     } else if (s === 'disconnected') {
       if (st.connected) {
-        banner('网络不稳定，正在尝试恢复连接…');
+        banner(t('网络不稳定，正在尝试恢复连接…'));
         document.querySelector('.tb-peer').classList.add('warn');
         setTimer('disconnect', function () {
           if (st.pc && st.pc.connectionState !== 'connected') end('network-lost');
         }, DISCONNECT_GRACE);
       }
     } else if (s === 'failed') {
-      logIceNow(pc, '连接失败');
+      logIceNow(pc, '连接失败'); // i18n-ignore
       end(st.connected ? 'network-lost' : 'ice-failed');
     }
   }
@@ -604,13 +618,13 @@
         case 'displays': onDisplays(msg); break;
         case 'clip': onRemoteClip(msg.text); break;
         case 'clip-caps': st.peerClip = true; break;
-        case 'toast': if (msg.msg) toast(String(msg.msg), 4000); break;
+        case 'toast': if (msg.msg) toast(peerText(msg.code, msg.args, String(msg.msg)), 4000); break;
         case 'abr': if (typeof msg.bitrate === 'number' && typeof msg.ceiling === 'number') onAbr(msg); break;
         // Rust 被控端每 10 秒发一次：抓屏路径（DXGI / GDI…）与抓屏、编码帧率，写进下一行 [视频] 日志方便排查帧率低
         case 'host-stats': st.hostStats = msg; break;
         case 'ssh-pair-result': onSshPairResult(msg); break;
         // 被控端的 NAT 类型（锥形可打洞 / 对称型打不通 / 有没有公网 IPv6），排查「为什么走了中转」
-        case 'nat': if (msg.nat && typeof msg.nat === 'object') { st.peerNat = msg.nat; vlog('[ICE] 对方网络', String(msg.nat.label || msg.nat.kind || '未知'), '映射', (msg.nat.mapped || []).join(' / ') || '无', 'IPv6', msg.nat.ipv6 ? '有公网地址' : '无'); } break;
+        case 'nat': if (msg.nat && typeof msg.nat === 'object') { st.peerNat = msg.nat; vlog('[ICE] 对方网络', String(msg.nat.label || msg.nat.kind || '未知'), '映射', (msg.nat.mapped || []).join(' / ') || '无', 'IPv6', msg.nat.ipv6 ? '有公网地址' : '无'); } break; // i18n-ignore
         case 'cur': onRemoteCursor(msg); break;
         case 'cur-caps': onCursorCaps(msg); break;
         case 'res-list': onResList(msg); break;
@@ -642,9 +656,9 @@
       st.vlog = { stats: cur, cursor: st.curCount };
       if (baseline === true || !prev || !prev.stats.has) return;
       var hs = st.hostStats;
-      var hostPart = hs ? '被控端 抓屏 ' + String(hs.cap || '?') + ' ' + hs.capFps + 'fps 编码 ' + hs.encFps + 'fps ' + String(hs.encoder || '') : '';
+      var hostPart = hs ? '被控端 抓屏 ' + String(hs.cap || '?') + ' ' + hs.capFps + 'fps 编码 ' + hs.encFps + 'fps ' + String(hs.encoder || '') : ''; // i18n-ignore
       var line = R.formatVideoLog(prev.stats, cur, 'inbound', { cursor: st.curCount - prev.cursor });
-      vlog('[视频]', line, '画质', st.quality, hostPart);
+      vlog('[视频]', line, '画质', st.quality, hostPart); // i18n-ignore
       // 同一行也发给被控端记进它的日志（手机上的日志不好取；旧版被控端不认识 vdiag，忽略）
       sendCtrl({ t: 'vdiag', line: String(line).slice(0, R.VDIAG_MAX) });
     }).catch(function () { /* ignore */ });
@@ -657,29 +671,32 @@
     st.currentDisplay = msg.current;
     renderDisplays();
     renderResMenu();
-    if (prev != null && String(prev) !== String(msg.current)) toast('已切换到 ' + displayName(msg.current));
+    if (prev != null && String(prev) !== String(msg.current)) toast(t('已切换到 {name}', { name: displayName(msg.current) }));
   }
 
   // ================================================================ 分辨率
 
-  var RES_REASONS = {
-    rdp: '对方正在被远程桌面（RDP）登录，分辨率由远程桌面决定，无法修改',
-    unsupported: '对方系统不支持修改分辨率',
-    old: '对方版本过旧，不支持',
-    'no-device': '找不到对方的这个显示器，无法修改分辨率',
-    error: '读取对方支持的分辨率失败',
-    'bad-mode': '对方显示器不支持这个分辨率',
-    failed: '对方系统拒绝了修改',
-    busy: '对方正在修改分辨率，请稍候再试'
-  };
+  /** 分辨率失败原因（显示时才 t()，不在模块加载时求值） */
+  function resReasonLabel(reason) {
+    switch (reason) {
+      case 'rdp': return t('对方正在被远程桌面（RDP）登录，分辨率由远程桌面决定，无法修改');
+      case 'old': return t('对方版本过旧，不支持');
+      case 'no-device': return t('找不到对方的这个显示器，无法修改分辨率');
+      case 'error': return t('读取对方支持的分辨率失败');
+      case 'bad-mode': return t('对方显示器不支持这个分辨率');
+      case 'failed': return t('对方系统拒绝了修改');
+      case 'busy': return t('对方正在修改分辨率，请稍候再试');
+      default: return t('对方系统不支持修改分辨率');
+    }
+  }
 
   function resReasonText(reason, msg) {
-    var t = RES_REASONS[reason] || RES_REASONS.unsupported;
-    if (!msg || (reason !== 'failed' && reason !== 'error')) return t;
+    var text = resReasonLabel(reason);
+    if (!msg || (reason !== 'failed' && reason !== 'error')) return text;
     // msg 可能是 PowerShell 的原始报错（英文、带路径），菜单 / 提示里只露个开头，完整内容在对方日志里
     msg = String(msg).replace(/\s+/g, ' ').trim();
     if (msg.length > 60) msg = msg.slice(0, 60) + '…';
-    return t + '（' + msg + '）';
+    return t('{text}（{msg}）', { text: text, msg: msg });
   }
 
   function sizeText(o) { return o ? o.w + '×' + o.h : ''; }
@@ -710,9 +727,10 @@
     clearTimer('resBusy');
     st.res.busy = false;
     if (msg.ok) {
-      toast(msg.reset ? '已恢复对方原来的分辨率' : '已把对方分辨率改为 ' + msg.w + '×' + msg.h + '，断开连接后会自动恢复', 4000);
+      toast(msg.reset ? t('已恢复对方原来的分辨率') : t('已把对方分辨率改为 {size}，断开连接后会自动恢复', { size: msg.w + '×' + msg.h }), 4000);
     } else {
-      toast((msg.reset ? '恢复对方分辨率失败：' : '修改对方分辨率失败：') + resReasonText(msg.reason, msg.msg), 5000);
+      var why = resReasonText(msg.reason, peerText(msg.code, msg.args, msg.msg));
+      toast(msg.reset ? t('恢复对方分辨率失败：{msg}', { msg: why }) : t('修改对方分辨率失败：{msg}', { msg: why }), 5000);
     }
     renderResMenu();
   }
@@ -754,7 +772,7 @@
 
   /** 工具栏分辨率按钮只显示短写法（1080p / 1440p…），完整值在悬停提示里 */
   function shortRes(w, h) {
-    if (!w || !h) return '分辨率';
+    if (!w || !h) return t('分辨率');
     var map = { 720: '720p', 1080: '1080p', 1440: '1440p', 2160: '2160p' };
     return Object.prototype.hasOwnProperty.call(map, h) ? map[h] : w + '×' + h;
   }
@@ -765,69 +783,69 @@
     list.innerHTML = '';
     var r = st.res;
     var d = r.data;
-    list.appendChild(menuEl('div', 'menu-title', '对方屏幕分辨率（修改对方系统设置）'));
+    list.appendChild(menuEl('div', 'menu-title', t('对方屏幕分辨率（修改对方系统设置）')));
     if (r.status === 'unknown' || r.status === 'loading') {
-      list.appendChild(menuEl('div', 'menu-note', '正在读取对方支持的分辨率…'));
+      list.appendChild(menuEl('div', 'menu-note', t('正在读取对方支持的分辨率…')));
     } else if (r.status === 'old') {
-      list.appendChild(menuEl('div', 'menu-note warn', RES_REASONS.old));
+      list.appendChild(menuEl('div', 'menu-note warn', resReasonLabel('old')));
     } else if (r.status === 'unsupported') {
       list.appendChild(menuEl('div', 'menu-note warn', resReasonText(d && d.reason, d && d.msg)));
       // 读取失败 / 一时没对上显示器可能是临时的（如首次运行 PowerShell 超时），给个重试入口
       if (d && (d.reason === 'error' || d.reason === 'no-device')) {
-        list.appendChild(menuItem({ res: 'retry' }, '重新读取', null, {}));
+        list.appendChild(menuItem({ res: 'retry' }, t('重新读取'), null, {}));
       }
     } else {
       var match = resMatchTarget();
-      list.appendChild(menuItem({ res: 'match' }, '匹配本地窗口', match ? sizeText(match) : '无合适的档位', {
+      list.appendChild(menuItem({ res: 'match' }, t('匹配本地窗口'), match ? sizeText(match) : t('无合适的档位'), {
         disabled: r.busy || !match,
-        title: '选一个不超过本窗口大小、宽高比最接近的分辨率，画面不用缩放'
+        title: t('选一个不超过本窗口大小、宽高比最接近的分辨率，画面不用缩放')
       }));
       if (d.original) {
-        list.appendChild(menuItem({ res: 'reset' }, '恢复原分辨率', sizeText(d.original), { disabled: r.busy }));
+        list.appendChild(menuItem({ res: 'reset' }, t('恢复原分辨率'), sizeText(d.original), { disabled: r.busy }));
       }
       list.appendChild(menuEl('div', 'menu-sep'));
       var cur = d.modes.find(function (m) { return m.cur; }) || null;
       var resBtn = $('menu-res').querySelector('.tb-btn');
       $('tb-res-label').textContent = shortRes(cur ? cur.w : (st.res && st.res.current ? st.res.current.w : 0), cur ? cur.h : (st.res && st.res.current ? st.res.current.h : 0));
-      resBtn.title = cur ? '分辨率：当前 ' + cur.w + ' × ' + cur.h + '（点击修改对方屏幕分辨率 / 传输清晰度）' : '分辨率：修改对方屏幕分辨率 / 传输清晰度';
+      resBtn.title = cur ? t('分辨率：当前 {size}（点击修改对方屏幕分辨率 / 传输清晰度）', { size: cur.w + ' × ' + cur.h }) : t('分辨率：修改对方屏幕分辨率 / 传输清晰度');
       d.modes.forEach(function (m) {
         var tags = [];
-        if (m.cur) tags.push('当前');
-        if (m.rec) tags.push('推荐');
+        if (m.cur) tags.push(t('当前'));
+        if (m.rec) tags.push(t('推荐'));
         list.appendChild(menuItem({ res: m.w + 'x' + m.h }, m.w + ' × ' + m.h, tags.join(' · '), {
           selected: !!m.cur,
           disabled: r.busy,
           smallClass: m.cur ? 'tag-cur' : m.rec ? 'tag-rec' : ''
         }));
       });
-      list.appendChild(menuEl('div', 'menu-note', r.busy ? '正在修改对方分辨率…' : '断开连接后自动恢复对方原来的分辨率'));
+      list.appendChild(menuEl('div', 'menu-note', r.busy ? t('正在修改对方分辨率…') : t('断开连接后自动恢复对方原来的分辨率')));
     }
 
     list.appendChild(menuEl('div', 'menu-sep'));
-    list.appendChild(menuEl('div', 'menu-title', '传输清晰度（只影响画面传输，不改对方系统）'));
+    list.appendChild(menuEl('div', 'menu-title', t('传输清晰度（只影响画面传输，不改对方系统）')));
     var old = r.status === 'old';
-    if (old) list.appendChild(menuEl('div', 'menu-note warn', RES_REASONS.old));
+    if (old) list.appendChild(menuEl('div', 'menu-note warn', resReasonLabel('old')));
     var q = R.QUALITY[st.quality] || R.QUALITY.balanced;
     var src = currentDisplayInfo();
     var smalls = {
-      auto: '跟随画质「' + q.label + '」' + (q.maxWidth ? '，最宽 ' + q.maxWidth : '，不缩小'),
-      orig: src && src.width ? src.width + '×' + src.height : '不缩小',
-      '1080': '最高 1920×1080',
-      '720': '最高 1280×720'
+      auto: q.maxWidth ? t('跟随画质「{q}」，最宽 {w}', { q: tl(q.label), w: q.maxWidth }) : t('跟随画质「{q}」，不缩小', { q: tl(q.label) }),
+      orig: src && src.width ? src.width + '×' + src.height : t('不缩小'),
+      '1080': t('最高 1920×1080'),
+      '720': t('最高 1280×720')
     };
     ['auto', 'orig', '1080', '720'].forEach(function (v) {
-      list.appendChild(menuItem({ clarity: v }, R.CLARITY[v].label, smalls[v], { selected: st.clarity === v, disabled: old }));
+      list.appendChild(menuItem({ clarity: v }, tl(R.CLARITY[v].label), smalls[v], { selected: st.clarity === v, disabled: old }));
     });
   }
 
   function requestResolution(w, h) {
     if (st.res.busy || st.res.status !== 'ok') return;
     var cur = st.res.data && st.res.data.current;
-    if (cur && cur.w === w && cur.h === h) { toast('对方已经是 ' + w + '×' + h); return; }
+    if (cur && cur.w === w && cur.h === h) { toast(t('对方已经是 {size}', { size: w + '×' + h })); return; }
     if (!sendCtrl({ t: 'res-set', w: w, h: h })) return;
     st.res.busy = true;
     setTimer('resBusy', function () { st.res.busy = false; renderResMenu(); }, RES_BUSY_MS);
-    toast('正在把对方分辨率改为 ' + w + '×' + h + '…', 2500);
+    toast(t('正在把对方分辨率改为 {size}…', { size: w + '×' + h }), 2500);
     renderResMenu();
   }
 
@@ -839,7 +857,7 @@
       setTimer('resRetry', function () {
         if (st.res.status === 'loading' && st.res.data) { st.res.status = 'unsupported'; renderResMenu(); }
       }, RES_BUSY_MS);
-      toast('正在重新读取对方支持的分辨率…', 2000);
+      toast(t('正在重新读取对方支持的分辨率…'), 2000);
       renderResMenu();
     } else if (key === 'match') {
       var m = resMatchTarget();
@@ -873,9 +891,9 @@
 
   function displayName(id) {
     for (var i = 0; i < st.displays.length; i++) {
-      if (String(st.displays[i].id) === String(id)) return '显示器 ' + (i + 1);
+      if (String(st.displays[i].id) === String(id)) return t('显示器 {n}', { n: i + 1 });
     }
-    return '显示器';
+    return t('显示器');
   }
 
   function renderDisplays() {
@@ -883,12 +901,12 @@
     list.innerHTML = '';
     var title = document.createElement('div');
     title.className = 'menu-title';
-    title.textContent = '选择要查看的显示器';
+    title.textContent = t('选择要查看的显示器');
     list.appendChild(title);
     if (!st.displays.length) {
       var em = document.createElement('div');
       em.className = 'menu-empty';
-      em.textContent = '暂无显示器信息';
+      em.textContent = t('暂无显示器信息');
       list.appendChild(em);
     }
     st.displays.forEach(function (d, i) {
@@ -898,14 +916,14 @@
       var check = document.createElement('span');
       check.className = 'check';
       b.appendChild(check);
-      b.appendChild(document.createTextNode('显示器 ' + (i + 1) + (d.primary ? '（主）' : '')));
+      b.appendChild(document.createTextNode(d.primary ? t('显示器 {n}（主）', { n: i + 1 }) : t('显示器 {n}', { n: i + 1 })));
       var small = document.createElement('small');
       small.textContent = (d.width || '?') + '×' + (d.height || '?');
       b.appendChild(small);
       b.title = d.name || '';
       list.appendChild(b);
     });
-    $('tb-display-label').textContent = st.displays.length > 1 ? displayName(st.currentDisplay) : '显示器';
+    $('tb-display-label').textContent = st.displays.length > 1 ? displayName(st.currentDisplay) : t('显示器');
     // 只有一个显示器时不占工具栏位置
     $('menu-display').hidden = st.displays.length < 2;
   }
@@ -921,7 +939,7 @@
       if (typeof text !== 'string' || !text) { syncMediaToPeer(); return; }
       if (text === st.lastClip) return;
       if (!R.clipFits(text)) {
-        if (clipTooBig !== text) toast('剪贴板内容过大（超过 ' + R.formatBytes(R.CLIP_MAX) + '），未同步到对方');
+        if (clipTooBig !== text) toast(t('剪贴板内容过大（超过 {size}），未同步到对方', { size: R.formatBytes(R.CLIP_MAX) }));
         clipTooBig = text;
         return;
       }
@@ -942,11 +960,11 @@
       st.clipSeq = p.seq;
       if (!p.kind) return;
       return ED.clipPrepare().then(function (batch) {
-        if (batch.skipped) toast('剪贴板里的 ' + batch.skipped + ' 个文件夹暂不支持同步，已跳过');
+        if (batch.skipped) toast(t('剪贴板里的 {n} 个文件夹暂不支持同步，已跳过', { n: Number(batch.skipped) }));
         clipJobs.push(batch);
         pumpFiles();
       }, function (err) {
-        toast('剪贴板内容未同步：' + ((err && err.message) || err));
+        toast(t('剪贴板内容未同步：{msg}', { msg: (err && err.message) || err }));
       });
     }).catch(function () { /* ignore */ });
   }
@@ -960,7 +978,7 @@
   function setClipSync(on) {
     st.clipSync = !!on;
     $('btn-clip').classList.toggle('on', st.clipSync);
-    $('btn-clip').title = st.clipSync ? '剪贴板同步：已开启（点击关闭）' : '剪贴板同步：已关闭（点击开启）';
+    $('btn-clip').title = st.clipSync ? t('剪贴板同步：已开启（点击关闭）') : t('剪贴板同步：已关闭（点击开启）');
     // 告诉被控端：关着就不发图片 / 文件（旧版本忽略）
     sendCtrl({ t: 'clip-sync', on: st.clipSync });
     if (st.clipSync) syncClipboardToPeer();
@@ -983,34 +1001,63 @@
     $('st-fps').textContent = (s.fps || 0) + ' fps';
     renderPath(s.path, s.rtt);
     // 工具栏只显示 连接方式 + 延迟，其余放悬停提示
-    $('tb-stats').title = '延迟：' + $('st-rtt').textContent + '\n码率：' + $('st-bitrate').textContent +
-      '\n分辨率：' + $('st-res').textContent + '\n帧率：' + $('st-fps').textContent;
+    $('tb-stats').title = t('延迟：{v}', { v: $('st-rtt').textContent }) + '\n' + t('码率：{v}', { v: $('st-bitrate').textContent }) +
+      '\n' + t('分辨率：{v}', { v: $('st-res').textContent }) + '\n' + t('帧率：{v}', { v: $('st-fps').textContent });
     logIceStats(s);
+  }
+
+  /** mac「同一局域网却走了中转」的系统提示框文案（标题、正文）；与 rtc-common 的 localNetworkPrompt 内容对应，这里用可翻译的模板拼 */
+  function localNetworkDialog(path, appName) {
+    var name = appName || t('PP远程');
+    var paras = [
+      t('你和对方的地址在同一网段（像在同一局域网），但本次连接走了中转服务器（延迟更高、画质受限）。'),
+      t('如果两台电脑连的其实不是同一个网络（例如不同的 Wi-Fi），走中转是正常的，可以忽略这条提示。'),
+      t('如果确实在同一网络，最常见的原因是 macOS 没有给「{name}」本地网络权限（重装或更新后系统会重新询问，点过「不允许」就会一直走中转）。', { name: name }),
+      t('请在「系统设置 › 隐私与安全性 › 本地网络」里打开「{name}」，然后断开重新连接。', { name: name })
+    ];
+    if (path.proxy) paras.push(t('如果已经打开，可能是代理软件的 TUN / 增强模式（如 Clash）接管了局域网流量。'));
+    return { title: t('局域网直连失败，已改走中转'), message: paras.join('\n\n') };
+  }
+
+  /** 同一局域网却走中转的一句话提示（与 rtc-common 的 lanHintShort 内容对应，分段翻译） */
+  function lanHintToast(platform) {
+    return t('双方地址在同一网段，但直连失败，已改走中转（延迟更高）。可能两台电脑不在同一个网络（如连了不同的 Wi-Fi）；') +
+      (platform === 'mac' ?
+        t('如果确实在同一网络，请在「系统设置 › 隐私与安全性 › 本地网络」里打开 PP远程，或关闭代理软件的 TUN 模式后重新连接') :
+        t('如果确实在同一网络，可能是代理软件（TUN 模式）或防火墙拦截了局域网连接'));
   }
 
   /** 选中的候选对变化时记日志；首帧解码记时间；同一局域网却走中转时提示一次原因 */
   function logIceStats(s) {
     var key = R.selectedKey(s.ice);
     if (key && key !== iceDiag.key) {
-      vlog('[ICE]', iceDiag.key ? '候选对变化' : '已连接', since(), R.formatIceSummary(s.ice));
+      vlog('[ICE]', iceDiag.key ? '候选对变化' : '已连接', since(), R.formatIceSummary(s.ice)); // i18n-ignore
       iceDiag.key = key;
       // 告诉服务器这次是否走中转（服务器只统计走中转的会话，满了以后新连接只试直连）
       try { ED.sendSignal({ kind: 'relay', on: R.usesRelay(s.ice) }); } catch (e) { /* ignore */ }
     }
     if (!iceDiag.firstFrame && s.frames > 0) {
       iceDiag.firstFrame = true;
-      vlog('首帧已解码', since(), (s.width || 0) + '×' + (s.height || 0));
+      vlog('首帧已解码', since(), (s.width || 0) + '×' + (s.height || 0)); // i18n-ignore
     }
     if (s.path && s.path.lanHint && !iceDiag.lanHintShown) {
       iceDiag.lanHintShown = true;
-      toast(R.lanHintShort(s.path, R.detectPlatform()), 12000);
-      vlog('[ICE] 同一局域网却走了中转', R.formatIceSummary(s.ice));
+      toast(lanHintToast(R.detectPlatform()), 12000);
+      vlog('[ICE] 同一局域网却走了中转', R.formatIceSummary(s.ice)); // i18n-ignore
       // mac：弹明显的提示框，带按钮直接打开「系统设置 › 隐私与安全性 › 本地网络」（Rust 版提供；Electron 版只有上面的小字提示）
       var lp = R.localNetworkPrompt(s.path, R.detectPlatform(), ED.appName);
       if (lp && typeof ED.promptLocalNetwork === 'function') {
-        try { ED.promptLocalNetwork(lp.title, lp.message); } catch (e) { console.error(e); }
+        var dlg = localNetworkDialog(s.path, ED.appName);
+        try { ED.promptLocalNetwork(dlg.title, dlg.message); } catch (e) { console.error(e); }
       }
     }
+  }
+
+  /** 连接类型短写法（工具栏）：直连 / 中转 / 中转 UDP；英文为 Direct / Relay / Relay UDP */
+  function pathLabel(path) {
+    var txt = R.pathText(path);
+    var m = /^中转 (\w+)$/.exec(txt);
+    return m ? t('中转') + ' ' + m[1] : t(txt);
   }
 
   /** 连接类型：直连（本地 host/srflx/prflx）或 中转（relay，附到 TURN 的协议 udp/tcp/tls） */
@@ -1018,12 +1065,12 @@
     var el = $('st-path');
     if (!path) { el.textContent = ''; el.className = 'path'; el.removeAttribute('title'); return; }
     // 原因写在悬停提示里；工具栏只放 ⚠，免得文字太长把「收起」等按钮挤到第二行
-    el.textContent = R.pathText(path) + (path.lanHint ? ' ⚠' : '');
+    el.textContent = pathLabel(path) + (path.lanHint ? ' ⚠' : '');
     el.className = 'path ' + (path.relay ? 'relay' : 'direct');
     var tip = path.relay ?
-      '经 TURN 服务器中转' + (path.protocol ? '（' + path.protocol.toUpperCase() + '）' : path.via === 'remote' ? '（对方经中转）' : '') :
-      '点对点直连';
-    tip += '\n本地候选：' + (path.localType || '?') + '，对方候选：' + (path.remoteType || '?');
+      t('经 TURN 服务器中转') + (path.protocol ? t('（{proto}）', { proto: path.protocol.toUpperCase() }) : path.via === 'remote' ? t('（对方经中转）') : '') :
+      t('点对点直连');
+    tip += '\n' + t('本地候选：{local}，对方候选：{remote}', { local: path.localType || '?', remote: path.remoteType || '?' });
     if (rtt != null) tip += '\nRTT：' + rtt + ' ms';
     if (path.lanHint) tip += '\n\n' + R.lanHintDetail(path, R.detectPlatform());
     el.title = tip;
@@ -1034,10 +1081,10 @@
     var el = $('st-abr');
     if (!msg.auto) { el.hidden = true; el.removeAttribute('title'); return; }
     el.hidden = false;
-    var tip = '网络不佳，被控端已自动把码率上限降到 ' + R.formatBitrate(msg.bitrate) + '（当前画质上限 ' + R.formatBitrate(msg.ceiling) + '）';
-    if (typeof msg.loss === 'number') tip += '\n丢包率：' + (msg.loss * 100).toFixed(1) + '%';
+    var tip = t('网络不佳，被控端已自动把码率上限降到 {now}（当前画质上限 {cap}）', { now: R.formatBitrate(msg.bitrate), cap: R.formatBitrate(msg.ceiling) });
+    if (typeof msg.loss === 'number') tip += '\n' + t('丢包率：{v}%', { v: (msg.loss * 100).toFixed(1) });
     if (typeof msg.rtt === 'number') tip += '\nRTT：' + msg.rtt + ' ms';
-    tip += '\n网络恢复后会自动回升';
+    tip += '\n' + t('网络恢复后会自动回升');
     el.title = tip;
   }
 
@@ -1166,11 +1213,13 @@
     var note = $('cursor-note');
     if (!note) return;
     if (forced) {
-      note.textContent = '对方画面里没有指针，只能显示本机指针。';
+      note.textContent = t('对方画面里没有指针，只能显示本机指针。');
     } else if (st.cursorMode === 'remote') {
-      note.textContent = '只看画面里对方的指针（它就是你的鼠标），形状和对方一致；会比手上慢一个网络来回。';
+      note.textContent = t('只看画面里对方的指针（它就是你的鼠标），形状和对方一致；会比手上慢一个网络来回。');
     } else {
-      note.textContent = '本机指针立即响应' + (st.remoteShape ? '，形状跟随对方' : '') + '；画面里对方的指针会稍晚跟上，看起来是两个指针。';
+      note.textContent = st.remoteShape ?
+        t('本机指针立即响应，形状跟随对方；画面里对方的指针会稍晚跟上，看起来是两个指针。') :
+        t('本机指针立即响应；画面里对方的指针会稍晚跟上，看起来是两个指针。');
     }
   }
 
@@ -1391,7 +1440,7 @@
   function setQuality(level) {
     if (!R.isQuality(level)) return;
     st.quality = level;
-    $('tb-quality-label').textContent = R.QUALITY[level].label;
+    $('tb-quality-label').textContent = tl(R.QUALITY[level].label);
     Array.prototype.forEach.call(document.querySelectorAll('[data-quality]'), function (b) {
       b.classList.toggle('selected', b.dataset.quality === level);
     });
@@ -1402,7 +1451,7 @@
     var stage = $('stage');
     stage.classList.toggle('original', st.scale === 'original');
     stage.classList.toggle('fit', st.scale === 'fit');
-    $('tb-scale-label').textContent = st.scale === 'fit' ? '适应窗口' : '原始大小';
+    $('tb-scale-label').textContent = st.scale === 'fit' ? t('适应窗口') : t('原始大小');
     $('btn-scale').classList.toggle('active', st.scale === 'original');
     if (st.scale === 'original' && video.videoWidth) {
       var dpr = window.devicePixelRatio || 1;
@@ -1429,7 +1478,7 @@
     ED.isFullScreen().then(function (fs) {
       st.fullscreen = !!fs;
       document.body.classList.toggle('fullscreen', st.fullscreen);
-      $('btn-fullscreen').title = st.fullscreen ? '退出全屏' : '全屏';
+      $('btn-fullscreen').title = st.fullscreen ? t('退出全屏') : t('全屏');
     }).catch(function () { /* ignore */ });
   }
   window.addEventListener('resize', function () {
@@ -1438,43 +1487,46 @@
     st.timers.fsSync = setTimeout(syncFullScreen, 200);
   });
 
-  // 快捷键菜单：按被控端系统给出常用组合
-  var COMBOS = {
-    win: [
-      { label: 'Ctrl + Alt + Del', keys: ['ControlLeft', 'AltLeft', 'Delete'] },
-      { label: 'Win 键（开始菜单）', keys: ['MetaLeft'] },
-      { label: 'Win + D 显示桌面', keys: ['MetaLeft', 'KeyD'] },
-      { label: 'Win + E 文件资源管理器', keys: ['MetaLeft', 'KeyE'] },
-      { label: 'Win + L 锁定电脑', keys: ['MetaLeft', 'KeyL'] },
-      { label: 'Win + R 运行', keys: ['MetaLeft', 'KeyR'] },
-      { label: 'Alt + Tab 切换窗口', keys: ['AltLeft', 'Tab'] },
-      { label: 'Alt + F4 关闭窗口', keys: ['AltLeft', 'F4'] },
-      { label: 'Ctrl + Shift + Esc 任务管理器', keys: ['ControlLeft', 'ShiftLeft', 'Escape'] },
-      { label: 'PrintScreen 截屏', keys: ['PrintScreen'] }
-    ],
-    mac: [
-      { label: 'Cmd 键', keys: ['MetaLeft'] },
-      { label: 'Cmd + Space 聚焦搜索', keys: ['MetaLeft', 'Space'] },
-      { label: 'Cmd + Tab 切换应用', keys: ['MetaLeft', 'Tab'] },
-      { label: 'Cmd + Q 退出应用', keys: ['MetaLeft', 'KeyQ'] },
-      { label: 'Cmd + W 关闭窗口', keys: ['MetaLeft', 'KeyW'] },
-      { label: 'Cmd + Option + Esc 强制退出', keys: ['MetaLeft', 'AltLeft', 'Escape'] },
-      { label: 'Ctrl + Cmd + Q 锁定屏幕', keys: ['ControlLeft', 'MetaLeft', 'KeyQ'] },
-      { label: 'Cmd + Shift + 3 截屏', keys: ['MetaLeft', 'ShiftLeft', 'Digit3'] },
-      { label: 'Ctrl + ↑ 调度中心', keys: ['ControlLeft', 'ArrowUp'] }
-    ]
-  };
+  // 快捷键菜单：按被控端系统给出常用组合（函数里求值，显示时才 t()，切换语言后取到的是当前语言）
+  function comboGroups() {
+    return {
+      win: [
+        { label: 'Ctrl + Alt + Del', keys: ['ControlLeft', 'AltLeft', 'Delete'] },
+        { label: t('Win 键（开始菜单）'), keys: ['MetaLeft'] },
+        { label: t('Win + D 显示桌面'), keys: ['MetaLeft', 'KeyD'] },
+        { label: t('Win + E 文件资源管理器'), keys: ['MetaLeft', 'KeyE'] },
+        { label: t('Win + L 锁定电脑'), keys: ['MetaLeft', 'KeyL'] },
+        { label: t('Win + R 运行'), keys: ['MetaLeft', 'KeyR'] },
+        { label: t('Alt + Tab 切换窗口'), keys: ['AltLeft', 'Tab'] },
+        { label: t('Alt + F4 关闭窗口'), keys: ['AltLeft', 'F4'] },
+        { label: t('Ctrl + Shift + Esc 任务管理器'), keys: ['ControlLeft', 'ShiftLeft', 'Escape'] },
+        { label: t('PrintScreen 截屏'), keys: ['PrintScreen'] }
+      ],
+      mac: [
+        { label: t('Cmd 键'), keys: ['MetaLeft'] },
+        { label: t('Cmd + Space 聚焦搜索'), keys: ['MetaLeft', 'Space'] },
+        { label: t('Cmd + Tab 切换应用'), keys: ['MetaLeft', 'Tab'] },
+        { label: t('Cmd + Q 退出应用'), keys: ['MetaLeft', 'KeyQ'] },
+        { label: t('Cmd + W 关闭窗口'), keys: ['MetaLeft', 'KeyW'] },
+        { label: t('Cmd + Option + Esc 强制退出'), keys: ['MetaLeft', 'AltLeft', 'Escape'] },
+        { label: t('Ctrl + Cmd + Q 锁定屏幕'), keys: ['ControlLeft', 'MetaLeft', 'KeyQ'] },
+        { label: t('Cmd + Shift + 3 截屏'), keys: ['MetaLeft', 'ShiftLeft', 'Digit3'] },
+        { label: t('Ctrl + ↑ 调度中心'), keys: ['ControlLeft', 'ArrowUp'] }
+      ]
+    };
+  }
 
   function renderKeysMenu() {
     var list = $('keys-list');
     list.innerHTML = '';
+    var combos = comboGroups();
     var groups = st.hostPlatform === 'win' ? ['win'] : st.hostPlatform === 'mac' ? ['mac'] : ['win', 'mac'];
     groups.forEach(function (g) {
       var title = document.createElement('div');
       title.className = 'menu-title';
-      title.textContent = '发送到对方（' + R.platformLabel(g) + '）';
+      title.textContent = t('发送到对方（{platform}）', { platform: tl(R.platformLabel(g)) });
       list.appendChild(title);
-      COMBOS[g].forEach(function (c, i) {
+      combos[g].forEach(function (c, i) {
         var b = document.createElement('button');
         b.className = 'menu-item';
         b.dataset.combo = g + ':' + i;
@@ -1488,10 +1540,11 @@
   }
 
   function sendCombo(group, idx) {
-    var c = COMBOS[group] && COMBOS[group][idx];
+    var groups = comboGroups();
+    var c = groups[group] && groups[group][idx];
     if (!c) return;
     // 菜单里的组合键本来就是按对方系统写的，fromPlatform 用对方系统，主进程就不会再做 Meta/Control 互换
-    if (sendCtrl({ t: 'combo', keys: c.keys.slice(), fromPlatform: group })) toast('已发送 ' + c.label.split(' ').slice(0, 5).join(' '));
+    if (sendCtrl({ t: 'combo', keys: c.keys.slice(), fromPlatform: group })) toast(t('已发送 {label}', { label: c.label.split(' ').slice(0, 5).join(' ') }));
   }
 
   var toolbar = $('toolbar-wrap');
@@ -1538,7 +1591,7 @@
     var b = $('btn-pin');
     b.classList.toggle('active', tbPinned);
     b.setAttribute('aria-pressed', tbPinned ? 'true' : 'false');
-    b.title = tbPinned ? '取消固定（工具栏会自动收起）' : '固定工具栏（不自动收起）';
+    b.title = tbPinned ? t('取消固定（工具栏会自动收起）') : t('固定工具栏（不自动收起）');
     if (tbPinned) clearTimer('tbHide');
     else if (!tbHover) tbScheduleHide();
   }
@@ -1600,7 +1653,7 @@
       closeMenus();
       setQuality(q.dataset.quality);
       sendCtrl({ t: 'quality', level: st.quality });
-      toast('画质已切换为「' + R.QUALITY[st.quality].label + '」');
+      toast(t('画质已切换为「{name}」', { name: tl(R.QUALITY[st.quality].label) }));
       return;
     }
     var cm = e.target.closest('[data-cursor-mode]');
@@ -1609,7 +1662,7 @@
       if (cm.disabled) return;
       if (cm.dataset.cursorMode !== st.cursorMode) {
         setCursorMode(cm.dataset.cursorMode, true);
-        toast(st.cursorMode === 'remote' ? '已改为只显示对方的指针' : '已改为显示本机指针');
+        toast(st.cursorMode === 'remote' ? t('已改为只显示对方的指针') : t('已改为显示本机指针'));
       }
       return;
     }
@@ -1624,7 +1677,7 @@
       closeMenus();
       if (cl.dataset.clarity !== st.clarity) {
         setClarity(cl.dataset.clarity, true);
-        toast('传输清晰度已切换为「' + R.CLARITY[st.clarity].label + '」');
+        toast(t('传输清晰度已切换为「{name}」', { name: tl(R.CLARITY[st.clarity].label) }));
       }
       return;
     }
@@ -1635,7 +1688,7 @@
         // 显示器 id 可能是数字或字符串，按 displays 列表里原始类型发回
         var target = st.displays.find(function (x) { return String(x.id) === d.dataset.displayId; });
         sendCtrl({ t: 'switch-display', id: target ? target.id : d.dataset.displayId });
-        toast('正在切换显示器…', 1500);
+        toast(t('正在切换显示器…'), 1500);
       }
       return;
     }
@@ -1659,7 +1712,7 @@
         break;
       case 'clip':
         setClipSync(!st.clipSync);
-        toast(st.clipSync ? '剪贴板同步已开启' : '剪贴板同步已关闭');
+        toast(st.clipSync ? t('剪贴板同步已开启') : t('剪贴板同步已关闭'));
         break;
       case 'file':
         $('file-input').click();
@@ -1678,7 +1731,7 @@
         break;
       case 'pin':
         tbSetPinned(!tbPinned);
-        toast(tbPinned ? '工具栏已固定，不再自动收起' : '已取消固定，工具栏会自动收起', 1500);
+        toast(tbPinned ? t('工具栏已固定，不再自动收起') : t('已取消固定，工具栏会自动收起'), 1500);
         break;
       default:
         break;
@@ -1702,7 +1755,7 @@
     mask.querySelector('h3').textContent = title;
     mask.querySelector('.ssh-dlg-body').innerHTML = html;
     var foot = mask.querySelector('.ssh-dlg-foot');
-    (buttons || [{ text: '关闭' }]).forEach(function (b) {
+    (buttons || [{ text: t('关闭') }]).forEach(function (b) {
       var el = document.createElement('button');
       el.className = 'ssh-btn' + (b.primary ? ' primary' : '');
       el.textContent = b.text;
@@ -1712,49 +1765,49 @@
     document.body.appendChild(mask);
     return mask;
   }
-  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
   function sshPair() {
-    if (!st.ctrl || st.ctrl.readyState !== 'open') { toast('连接建立后才能配对'); return; }
+    if (!st.ctrl || st.ctrl.readyState !== 'open') { toast(t('连接建立后才能配对')); return; }
     ED.sshKey(st.peerId).then(function (k) {
       sshKeyInfo = k;
       sendCtrl({ t: 'ssh-pair', name: k.name || '', key: k.publicKey });
-      sshDialog('SSH 配对', '<p>已向对方发送配对请求，请对方在电脑上弹出的窗口里选择「仅 24 小时」或「一直允许」。</p>' +
-        '<p class="ssh-note">私钥只保存在你这台电脑上，不会发给对方。</p>', [{ text: '取消', onClick: function () { clearTimeout(sshWait); } }]);
+      sshDialog(t('SSH 配对'), '<p>' + t('已向对方发送配对请求，请对方在电脑上弹出的窗口里选择「仅 24 小时」或「一直允许」。') + '</p>' +
+        '<p class="ssh-note">' + t('私钥只保存在你这台电脑上，不会发给对方。') + '</p>', [{ text: t('取消'), onClick: function () { clearTimeout(sshWait); } }]);
       clearTimeout(sshWait);
       sshWait = setTimeout(function () {
-        sshDialog('SSH 配对', '<p>对方没有回应。可能对方没有在 60 秒内选择，或者对方的 PP远程 版本较旧、不支持 SSH 配对。</p>');
+        sshDialog(t('SSH 配对'), '<p>' + t('对方没有回应。可能对方没有在 60 秒内选择，或者对方的 PP远程 版本较旧、不支持 SSH 配对。') + '</p>');
       }, 95000);
     }, function (e) {
-      toast('准备密钥失败：' + ((e && e.message) || e), 4000);
+      toast(t('准备密钥失败：{msg}', { msg: (e && e.message) || e }), 4000);
     });
   }
 
   function onSshPairResult(m) {
     clearTimeout(sshWait);
     if (!m.ok) {
-      var why = m.reason === 'denied' ? '对方拒绝了 SSH 配对。' :
-        m.reason === 'unsupported' ? '对方的 PP远程 不支持 SSH 配对（需要新版，且对方是 Windows 或 Mac）。' :
-        m.reason === 'invalid' ? '密钥格式不正确，请重试。' : '配对没有完成：' + (m.reason || '未知原因');
-      sshDialog('SSH 配对', '<p>' + esc(why) + '</p>');
+      var why = peerText(m.code, m.args, m.reason === 'denied' ? t('对方拒绝了 SSH 配对。') :
+        m.reason === 'unsupported' ? t('对方的 PP远程 不支持 SSH 配对（需要新版，且对方是 Windows 或 Mac）。') :
+        m.reason === 'invalid' ? t('密钥格式不正确，请重试。') : t('配对没有完成：{reason}', { reason: m.reason || t('未知原因') }));
+      sshDialog(t('SSH 配对'), '<p>' + esc(why) + '</p>');
       return;
     }
     var key = sshKeyInfo ? sshKeyInfo.keyPath : '';
-    var labels = { lan: '局域网', public4: '公网 IPv4', public6: '公网 IPv6' };
+    var labels = { lan: t('局域网'), public4: t('公网 IPv4'), public6: t('公网 IPv6') };
     var rows = (m.rows || []).map(function (r) {
       var cmd = String(r.command || '').replace(/^ssh /, 'ssh -i "' + key + '" ');
       return '<div class="ssh-row"><small>' + esc(labels[r.kind] || r.kind) + '</small><code>' + esc(cmd) + '</code>' +
-        '<button class="ssh-btn" data-copy="' + esc(cmd) + '">复制</button></div>';
+        '<button class="ssh-btn" data-copy="' + esc(cmd) + '">' + t('复制') + '</button></div>';
     }).join('');
-    var valid = m.expiresAt ? '授权 24 小时内有效，到期自动失效。' : '对方选择了一直允许，可以随时在对方电脑上撤销。';
-    var html = '<p>配对成功。' + valid + '</p>' + (m.running ?
-      (rows ? '<p>在终端里运行下面的命令即可登录（同一局域网优先用内网地址）：</p>' + rows : '<p>没有检测到可用的地址，请确认双方网络能直接互通。</p>') :
-      '<p>对方电脑还没开启 SSH。请让对方在 PP远程 首页点「开启 SSH」，再重新配对一次即可拿到连接命令。</p>') +
-      '<p class="ssh-note">私钥：' + esc(key) + '</p>';
-    var dlg = sshDialog('SSH 配对成功', html);
+    var valid = m.expiresAt ? t('授权 24 小时内有效，到期自动失效。') : t('对方选择了一直允许，可以随时在对方电脑上撤销。');
+    var html = '<p>' + t('配对成功。{valid}', { valid: valid }) + '</p>' + (m.running ?
+      (rows ? '<p>' + t('在终端里运行下面的命令即可登录（同一局域网优先用内网地址）：') + '</p>' + rows : '<p>' + t('没有检测到可用的地址，请确认双方网络能直接互通。') + '</p>') :
+      '<p>' + t('对方电脑还没开启 SSH。请让对方在 PP远程 首页点「开启 SSH」，再重新配对一次即可拿到连接命令。') + '</p>') +
+      '<p class="ssh-note">' + t('私钥：{key}', { key: esc(key) }) + '</p>';
+    var dlg = sshDialog(t('SSH 配对成功'), html);
     Array.prototype.forEach.call(dlg.querySelectorAll('[data-copy]'), function (b) {
       b.onclick = function () {
-        Promise.resolve(ED.writeClipboard(b.getAttribute('data-copy'))).then(function () { toast('已复制'); });
+        Promise.resolve(ED.writeClipboard(b.getAttribute('data-copy'))).then(function () { toast(t('已复制')); });
       };
     });
   }
@@ -1808,14 +1861,14 @@
       if (msg.path) {
         tf.status = 'done';
         tf.path = msg.path;
-        toast('「' + tf.name + '」已发送到对方');
+        toast(t('「{name}」已发送到对方', { name: tf.name }));
       } else {
         tf.status = 'failed';
-        tf.error = msg.error || '对方保存失败';
+        tf.error = peerText(msg.code, msg.args, msg.error || t('对方保存失败'));
       }
       renderTransfer(tf);
     };
-    ch.onclose = function () { failPendingTransfers('连接已断开'); };
+    ch.onclose = function () { failPendingTransfers(t('连接已断开')); };
   }
 
   function enqueueFiles(fileList) {
@@ -1862,7 +1915,7 @@
 
   async function sendClipBatch(batch, ch) {
     var n = batch.items.length;
-    toast(batch.kind === 'img' ? '正在把剪贴板图片发送到对方…' : '正在把剪贴板文件发送到对方…', 2000);
+    toast(batch.kind === 'img' ? t('正在把剪贴板图片发送到对方…') : t('正在把剪贴板文件发送到对方…'), 2000);
     for (var i = 0; i < n; i++) {
       try {
         await R.sendFile(ch, clipFileLike(batch, i), {
@@ -1870,7 +1923,7 @@
           extra: { clip: { bid: batch.bid, kind: batch.kind, index: i, count: n } }
         });
       } catch (e) {
-        toast('剪贴板内容发送失败：' + ((e && e.message) || e), 4000);
+        toast(t('剪贴板内容发送失败：{msg}', { msg: (e && e.message) || e }), 4000);
         return;
       }
     }
@@ -1889,7 +1942,7 @@
     if (!drop && clipBatch.total > limit) {
       clipBatch.failed = true;
       drop = true;
-      toast(m.kind === 'img' ? '对方的剪贴板图片过大（超过 10 MB），未同步' : '对方的剪贴板文件总大小超过 100 MB，未同步', 4000);
+      toast(m.kind === 'img' ? t('对方的剪贴板图片过大（超过 10 MB），未同步') : t('对方的剪贴板文件总大小超过 100 MB，未同步'), 4000);
     }
     clipIn = { id: msg.id, index: Number(m.index) || 0, name: String(msg.name || ''), size: size, parts: [], got: 0, drop: drop };
   }
@@ -1901,7 +1954,7 @@
     if (clipIn.got > clipIn.size) {
       clipIn.drop = true;
       if (clipBatch) clipBatch.failed = true;
-      toast('对方的剪贴板内容数据异常，未同步', 4000);
+      toast(t('对方的剪贴板内容数据异常，未同步'), 4000);
     }
   }
 
@@ -1912,7 +1965,7 @@
     var batch = clipBatch;
     if (cur.got !== cur.size) {
       batch.failed = true;
-      toast('对方的剪贴板内容接收不完整，未同步', 4000);
+      toast(t('对方的剪贴板内容接收不完整，未同步'), 4000);
       return;
     }
     var all = new Uint8Array(cur.got);
@@ -1938,7 +1991,7 @@
       if (batch.done === batch.count) await finishClipBatch(batch);
     } catch (e) {
       batch.failed = true;
-      toast('对方的剪贴板内容接收失败：' + ((e && e.message) || e), 4000);
+      toast(t('对方的剪贴板内容接收失败：{msg}', { msg: (e && e.message) || e }), 4000);
     }
   }
 
@@ -1951,7 +2004,7 @@
     } finally {
       clipApplying = false;
     }
-    toast(batch.kind === 'img' ? '已把对方的图片放进本机剪贴板，可直接粘贴' : '已把对方的文件放进本机剪贴板，可直接粘贴', 3000);
+    toast(batch.kind === 'img' ? t('已把对方的图片放进本机剪贴板，可直接粘贴') : t('已把对方的文件放进本机剪贴板，可直接粘贴'), 3000);
   }
 
   async function pumpFiles() {
@@ -1981,7 +2034,7 @@
           }
         } catch (e) {
           tf.status = 'failed';
-          tf.error = (e && e.message) || '发送失败';
+          tf.error = (e && e.message) || t('发送失败');
           renderTransfer(tf);
         }
         tf.file = null;
@@ -2020,11 +2073,11 @@
     tf.el.querySelector('.tf-bar span').style.width = pct + '%';
     var text;
     switch (tf.status) {
-      case 'queued': text = '等待发送…'; break;
-      case 'sending': text = '发送中 ' + pct + '%（' + R.formatBytes(tf.sent) + ' / ' + R.formatBytes(tf.size) + '）'; break;
-      case 'waiting': text = '等待对方保存…'; break;
-      case 'done': text = '已保存到对方：' + tf.path; break;
-      case 'failed': text = '失败：' + tf.error; break;
+      case 'queued': text = t('等待发送…'); break;
+      case 'sending': text = t('发送中 {pct}%（{sent} / {size}）', { pct: pct, sent: R.formatBytes(tf.sent), size: R.formatBytes(tf.size) }); break;
+      case 'waiting': text = t('等待对方保存…'); break;
+      case 'done': text = t('已保存到对方：{path}', { path: tf.path }); break;
+      case 'failed': text = t('失败：{error}', { error: tf.error }); break;
       default: text = '';
     }
     var s = tf.el.querySelector('.tf-status');
@@ -2083,8 +2136,8 @@
       if (entry && entry.isDirectory) { skippedDir = true; continue; }
       files.push(list[i]);
     }
-    if (skippedDir) toast('暂不支持发送文件夹，请压缩后再发送');
-    if (!st.file || st.file.readyState !== 'open') { toast('文件通道尚未就绪，请稍后再试'); return; }
+    if (skippedDir) toast(t('暂不支持发送文件夹，请压缩后再发送'));
+    if (!st.file || st.file.readyState !== 'open') { toast(t('文件通道尚未就绪，请稍后再试')); return; }
     enqueueFiles(files);
   });
 
@@ -2108,7 +2161,7 @@
         break;
       case 'relay-full':
         st.relayFull = true;
-        vlog('服务器中转名额已满，本次只试直连');
+        vlog('服务器中转名额已满，本次只试直连'); // i18n-ignore
         break;
       case 'connect-error':
         end(data.reason || 'offline', { fromPeer: true });
@@ -2140,12 +2193,12 @@
     refreshSubmit();
 
     if (!ED) {
-      end('session-missing', { fromPeer: true, detail: '窗口缺少 ppdesk 接口。' });
+      end('session-missing', { fromPeer: true, detail: t('窗口缺少 ppdesk 接口。') });
       return;
     }
     // 先订阅信令，避免 challenge 在 getSession 返回前到达而丢失
     ED.onSignal(onSignal);
-    updateTitle('正在连接');
+    updateTitle(t('正在连接'));
     setTimer('connect', function () { if (st.phase === 'connecting') end('timeout'); }, CONNECT_TIMEOUT);
 
     st.sessionPromise = Promise.resolve().then(function () { return ED.getSession(); }).then(function (s) {
@@ -2159,7 +2212,7 @@
         el.textContent = R.formatId(st.peerId);
       });
       renderPeerName();
-      updateTitle(st.phase === 'connecting' ? '正在连接' : '');
+      updateTitle(st.phase === 'connecting' ? t('正在连接') : '');
       return s;
     }).catch(function (e) {
       console.error('[viewer] getSession 失败', e);

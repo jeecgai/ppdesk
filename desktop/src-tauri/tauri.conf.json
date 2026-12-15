@@ -34,7 +34,11 @@
       "minimumSystemVersion": "12.3",
       "signingIdentity": "-",
       "infoPlist": "Info.plist",
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "macos/zh-Hans.lproj/InfoPlist.strings",
+        "Resources/en.lproj/InfoPlist.strings": "macos/en.lproj/InfoPlist.strings"
+      }
     },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },

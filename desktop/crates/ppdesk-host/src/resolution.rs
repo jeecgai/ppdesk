@@ -239,6 +239,17 @@ pub struct Manager<P: Provider> {
     owners: HashMap<String, HashSet<String>>,
 }
 
+/// 分辨率失败的稳定代码（英文版按 code 显示；reason / msg 仍是中文原句，旧版控制端照常显示）
+fn res_code(reason: &str) -> &'static str {
+    match reason {
+        "rdp" => "res-rdp",
+        "unsupported" => "res-unsupported",
+        "no-device" => "res-no-device",
+        "bad-mode" => "res-bad-mode",
+        _ => "res-failed",
+    }
+}
+
 fn reason_of(no: &'static str) -> &'static str {
     if no == "rdp" {
         "rdp"
@@ -263,7 +274,7 @@ impl<P: Provider> Manager<P> {
             // 记录损坏：没法恢复，删掉，免得每次启动、退出都卡在这一项上
             self.store.remove(device);
             log::warn!("[分辨率] 恢复记录无效，已删除 {device} {why}");
-            return json!({"ok": false, "reason": "failed", "msg": "恢复记录无效"});
+            return json!({"ok": false, "reason": "failed", "msg": "恢复记录无效", "code": "res-restore-invalid"});
         };
         if let Some((cur, _)) = self.provider.query(device) {
             if same_mode(&cur, &mode) {
@@ -281,7 +292,7 @@ impl<P: Provider> Manager<P> {
             }
             Err(e) => {
                 log::warn!("[分辨率] 恢复原分辨率失败（下次启动再试）{device} {} {} {why}", e.code, e.msg);
-                json!({"ok": false, "reason": "failed", "msg": e.msg})
+                json!({"ok": false, "reason": "failed", "msg": e.msg, "code": "res-restore-failed", "args": {"detail": e.msg}})
             }
         }
     }
@@ -308,7 +319,13 @@ impl<P: Provider> Manager<P> {
 
     /// 把某显示器改成 w×h（必须是 list 列出的档）：{ok, w, h, reason, msg}
     pub fn set(&mut self, owner: &str, device: &str, w: u32, h: u32) -> Value {
-        let fail = |reason: &str, msg: &str| json!({"ok": false, "w": w, "h": h, "reason": reason, "msg": msg});
+        let fail = |reason: &str, msg: &str| {
+            let mut v = json!({"ok": false, "w": w, "h": h, "reason": reason, "msg": msg, "code": res_code(reason)});
+            if reason == "failed" {
+                v["args"] = json!({"detail": msg});
+            }
+            v
+        };
         if let Err(no) = self.provider.support() {
             return fail(reason_of(no), "");
         }

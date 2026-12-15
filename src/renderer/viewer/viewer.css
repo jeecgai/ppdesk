@@ -263,6 +263,11 @@ body.fullscreen #btn-fullscreen .ic-enter { display: none; }
 .tb-stats .path.relay { color: #ffd60a; }
 .tb-stats .abr { min-width: 0; color: #ff9f0a; }
 .tb-stats .abr[hidden] { display: none; }
+/* 英文界面：状态区用「·」分隔连接方式和延迟（如 Relay · 395 ms ↓）；收起按钮只留图标，文字在 title 里 */
+.tb-stats .st-sep { display: none; }
+html[lang="en"] .tb-stats .st-sep { display: inline; }
+html[lang="en"] .tb-stats .path:empty + .st-sep { display: none; }
+html[lang="en"] #btn-collapse span { display: none; }
 
 .menu {
   display: none;

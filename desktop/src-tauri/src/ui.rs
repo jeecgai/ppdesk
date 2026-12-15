@@ -1,5 +1,6 @@
 //! 窗口、托盘、菜单、对话框：把 SessionManager 的副作用落到 Tauri 上（对应 Electron 版 main.js / session-manager.js 的窗口部分）。
 
+use ppdesk_core::i18n::{pick, tr};
 use ppdesk_core::session::{fmt_id, Effect};
 use ppdesk_core::Core;
 use serde_json::{json, Value};
@@ -17,7 +18,12 @@ pub use crate::overlay::OVERLAY;
 
 /// 页面脚本执行前注入：窗口类型与平台（bridge 据此组装 window.ppdesk）
 pub(crate) fn boot_script(kind: &str) -> String {
-    let boot = json!({"kind": kind, "platform": ppdesk_core::platform_name(), "appName": crate::brand::DISPLAY_NAME});
+    let boot = json!({
+        "kind": kind,
+        "platform": ppdesk_core::platform_name(),
+        "appName": crate::brand::display_name(),
+        "lang": ppdesk_core::i18n::current().code(),
+    });
     format!("Object.defineProperty(window,'__PPDESK_BOOT__',{{value:Object.freeze({boot}),writable:false,configurable:false}});")
 }
 
@@ -62,7 +68,7 @@ pub(crate) fn with_data_dir<'a>(
 
 pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewWindow> {
     let b = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("app/index.html".into()))
-        .title(crate::brand::DISPLAY_NAME)
+        .title(crate::brand::display_name())
         .inner_size(1000.0, 720.0)
         .min_inner_size(860.0, 600.0)
         .visible(show)
@@ -76,14 +82,18 @@ pub fn create_main_window(app: &AppHandle, show: bool) -> tauri::Result<WebviewW
 pub fn warn_electron_installed(app: &AppHandle, device_id: &str) {
     log::info!("[main] 旧版 PP远程 还装着，提示卸载");
     app.dialog()
-        .message(format!(
-            "已沿用旧版「PP远程」的设备 ID {device_id}，之前收藏了这台电脑的人照常能连。\n\n\
+        .message(tr(
+            "已沿用旧版「PP远程」的设备 ID {id}，之前收藏了这台电脑的人照常能连。\n\n\
              旧版「PP远程」还装着。新旧两版用的是同一个 ID，同时运行时后打开的会把先打开的挤下线，\
-             建议卸载旧版（卸载不会删除它的数据），至少关掉旧版的开机自启。"
+             建议卸载旧版（卸载不会删除它的数据），至少关掉旧版的开机自启。",
+            "This computer keeps the device ID {id} from the old PP远程, so people who saved it can still connect.\n\n\
+             The old PP远程 is still installed. Both versions use the same ID, so whichever is opened later disconnects the other. \
+             Please uninstall the old version (uninstalling does not delete its data), or at least turn off its launch at login.",
+            &[("id", device_id)],
         ))
-        .title("请卸载旧版 PP远程")
+        .title(pick("请卸载旧版 PP远程", "Please uninstall the old PP远程"))
         .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCustom("知道了".into()))
+        .buttons(MessageDialogButtons::OkCustom(pick("知道了", "OK").into()))
         .show(|r| log::info!("[main] 旧版提示框关闭 {r}"));
 }
 
@@ -104,50 +114,52 @@ pub fn show_main(app: &AppHandle) {
 
 // ---------------------------------------------------------------- 菜单与托盘
 
-pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
+/// 菜单栏（mac）；切换界面语言时重建
+fn build_menu(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
+        let name = crate::brand::display_name();
         let sep = || PredefinedMenuItem::separator(app);
         let app_menu = Submenu::with_items(
             app,
-            crate::brand::DISPLAY_NAME,
+            name,
             true,
             &[
-                &PredefinedMenuItem::about(app, Some(&format!("关于{}", crate::brand::DISPLAY_NAME)), None)?,
-                &MenuItem::with_id(app, "check-update", "检查更新…", true, None::<&str>)?,
-                &MenuItem::with_id(app, "feedback", "反馈问题…", true, None::<&str>)?,
+                &PredefinedMenuItem::about(app, Some(&format!("{}{name}", pick("关于", "About "))), None)?,
+                &MenuItem::with_id(app, "check-update", pick("检查更新…", "Check for Updates…"), true, None::<&str>)?,
+                &MenuItem::with_id(app, "feedback", pick("反馈问题…", "Send Feedback…"), true, None::<&str>)?,
                 &sep()?,
-                &PredefinedMenuItem::hide(app, Some(&format!("隐藏{}", crate::brand::DISPLAY_NAME)))?,
-                &PredefinedMenuItem::hide_others(app, Some("隐藏其他"))?,
-                &PredefinedMenuItem::show_all(app, Some("全部显示"))?,
+                &PredefinedMenuItem::hide(app, Some(&format!("{}{name}", pick("隐藏", "Hide "))))?,
+                &PredefinedMenuItem::hide_others(app, Some(pick("隐藏其他", "Hide Others")))?,
+                &PredefinedMenuItem::show_all(app, Some(pick("全部显示", "Show All")))?,
                 &sep()?,
-                &MenuItem::with_id(app, "quit", format!("退出{}", crate::brand::DISPLAY_NAME), true, Some("Cmd+Q"))?,
+                &MenuItem::with_id(app, "quit", format!("{}{name}", pick("退出", "Quit ")), true, Some("Cmd+Q"))?,
             ],
         )?;
         // 「编辑」菜单不能少：WKWebView 里 ⌘C / ⌘V 依赖它（验证码框粘贴）
         let edit = Submenu::with_items(
             app,
-            "编辑",
+            pick("编辑", "Edit"),
             true,
             &[
-                &PredefinedMenuItem::undo(app, Some("撤销"))?,
-                &PredefinedMenuItem::redo(app, Some("重做"))?,
+                &PredefinedMenuItem::undo(app, Some(pick("撤销", "Undo")))?,
+                &PredefinedMenuItem::redo(app, Some(pick("重做", "Redo")))?,
                 &sep()?,
-                &PredefinedMenuItem::cut(app, Some("剪切"))?,
-                &PredefinedMenuItem::copy(app, Some("复制"))?,
-                &PredefinedMenuItem::paste(app, Some("粘贴"))?,
-                &PredefinedMenuItem::select_all(app, Some("全选"))?,
+                &PredefinedMenuItem::cut(app, Some(pick("剪切", "Cut")))?,
+                &PredefinedMenuItem::copy(app, Some(pick("复制", "Copy")))?,
+                &PredefinedMenuItem::paste(app, Some(pick("粘贴", "Paste")))?,
+                &PredefinedMenuItem::select_all(app, Some(pick("全选", "Select All")))?,
             ],
         )?;
         let win = Submenu::with_items(
             app,
-            "窗口",
+            pick("窗口", "Window"),
             true,
             &[
-                &PredefinedMenuItem::minimize(app, Some("最小化"))?,
-                &PredefinedMenuItem::close_window(app, Some("关闭窗口"))?,
+                &PredefinedMenuItem::minimize(app, Some(pick("最小化", "Minimize")))?,
+                &PredefinedMenuItem::close_window(app, Some(pick("关闭窗口", "Close Window")))?,
                 &sep()?,
-                &MenuItem::with_id(app, "show-main", "显示主窗口", true, None::<&str>)?,
+                &MenuItem::with_id(app, "show-main", pick("显示主窗口", "Show Main Window"), true, None::<&str>)?,
             ],
         )?;
         let menu = Menu::with_items(app, &[&app_menu, &edit, &win])?;
@@ -157,6 +169,33 @@ pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
     {
         let _ = app.remove_menu();
     }
+    Ok(())
+}
+
+/// 切换界面语言后：重建菜单栏和托盘菜单、改主窗口标题（已打开的远控窗口、提示条下次打开时生效）。
+/// 托盘的本机 ID、勾选状态由随后的 push_state 填上
+pub fn relocalize(app: &AppHandle) {
+    if let Err(e) = build_menu(app) {
+        log::warn!("[main] 重建菜单失败 {e}");
+    }
+    if let Some(t) = app.try_state::<Mutex<TrayItems>>() {
+        let mut t = t.lock().unwrap_or_else(|p| p.into_inner());
+        match tray_menu(app) {
+            Ok((menu, items)) => {
+                let _ = t.tray.set_menu(Some(menu));
+                let _ = t.tray.set_tooltip(Some(crate::brand::display_name()));
+                (t.id, t.allow, t.overlay) = items;
+            }
+            Err(e) => log::warn!("[main] 重建托盘菜单失败 {e}"),
+        }
+    }
+    if let Some(w) = app.get_webview_window(MAIN) {
+        let _ = w.set_title(crate::brand::display_name());
+    }
+}
+
+pub fn setup_menu(app: &AppHandle) -> tauri::Result<()> {
+    build_menu(app)?;
     app.on_menu_event(|app, ev| match ev.id().as_ref() {
         "quit" | "tray-quit" => crate::quit_app(app),
         "show-main" | "tray-show" => show_main(app),
@@ -201,17 +240,27 @@ pub struct TrayItems {
     overlay: MenuItem<tauri::Wry>,
 }
 
-pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "tray-show", "显示主窗口", true, None::<&str>)?;
-    let id = MenuItem::with_id(app, "tray-id", "本机 ID：未连接", true, None::<&str>)?;
-    let allow = CheckMenuItem::with_id(app, "tray-allow", "允许远程协助", true, false, None::<&str>)?;
-    let overlay = MenuItem::with_id(app, "tray-overlay", "显示提示条（远控中）", false, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "tray-quit", format!("退出{}", crate::brand::DISPLAY_NAME), true, None::<&str>)?;
+type TrayMenuItems = (MenuItem<tauri::Wry>, CheckMenuItem<tauri::Wry>, MenuItem<tauri::Wry>);
+
+/// 托盘菜单：返回菜单和之后要改文字 / 勾选的几项（本机 ID、允许远程协助、显示提示条）
+fn tray_menu(app: &AppHandle) -> tauri::Result<(Menu<tauri::Wry>, TrayMenuItems)> {
+    let name = crate::brand::display_name();
+    let show = MenuItem::with_id(app, "tray-show", pick("显示主窗口", "Show Main Window"), true, None::<&str>)?;
+    let id = MenuItem::with_id(app, "tray-id", pick("本机 ID：未连接", "Device ID: not connected"), true, None::<&str>)?;
+    let allow = CheckMenuItem::with_id(app, "tray-allow", pick("允许远程协助", "Allow Remote Access"), true, false, None::<&str>)?;
+    let overlay =
+        MenuItem::with_id(app, "tray-overlay", pick("显示提示条（远控中）", "Show Banner (being controlled)"), false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "tray-quit", format!("{}{name}", pick("退出", "Quit ")), true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[&show, &overlay, &PredefinedMenuItem::separator(app)?, &id, &allow, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
-    let mut b = TrayIconBuilder::with_id("main").menu(&menu).tooltip(crate::brand::DISPLAY_NAME).show_menu_on_left_click(false);
+    Ok((menu, (id, allow, overlay)))
+}
+
+pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
+    let (menu, (id, allow, overlay)) = tray_menu(app)?;
+    let mut b = TrayIconBuilder::with_id("main").menu(&menu).tooltip(crate::brand::display_name()).show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         b = b.icon(icon.clone());
     }
@@ -231,21 +280,25 @@ pub fn set_tray_overlay_hidden(app: &AppHandle, hidden: bool) {
     let Some(t) = app.try_state::<Mutex<TrayItems>>() else { return };
     let t = t.lock().unwrap_or_else(|p| p.into_inner());
     let _ = t.overlay.set_enabled(hidden);
+    let name = crate::brand::display_name();
     let tip = if hidden {
-        format!("{}：远控中（有人正在控制本机）", crate::brand::DISPLAY_NAME)
+        format!("{name}{}", pick("：远控中（有人正在控制本机）", ": being controlled (someone is controlling this computer)"))
     } else {
-        crate::brand::DISPLAY_NAME.to_string()
+        name.to_string()
     };
     let _ = t.tray.set_tooltip(Some(tip));
     #[cfg(target_os = "macos")]
-    let _ = t.tray.set_title(if hidden { Some("远控中") } else { None });
+    let _ = t.tray.set_title(if hidden { Some(pick("远控中", "Controlled")) } else { None });
 }
 
 fn update_tray(app: &AppHandle, st: &Value) {
     let Some(t) = app.try_state::<Mutex<TrayItems>>() else { return };
     let t = t.lock().unwrap_or_else(|p| p.into_inner());
-    let id = st["deviceId"].as_str().map(fmt_id).unwrap_or_else(|| "未连接".into());
-    let _ = t.id.set_text(format!("本机 ID：{id}（点击复制）"));
+    match st["deviceId"].as_str().map(fmt_id) {
+        Some(id) => t.id.set_text(format!("{}{id}{}", pick("本机 ID：", "Device ID: "), pick("（点击复制）", " (click to copy)"))),
+        None => t.id.set_text(pick("本机 ID：未连接", "Device ID: not connected")),
+    }
+    .ok();
     let _ = t.allow.set_checked(st["allowRemote"].as_bool().unwrap_or(false));
 }
 
@@ -315,9 +368,9 @@ impl ppdesk_core::Ui for TauriUi {
                     .app
                     .dialog()
                     .message(if detail.is_empty() { message } else { format!("{message}\n\n{detail}") })
-                    .title("断开远程控制")
+                    .title(pick("断开远程控制", "Disconnect remote control"))
                     .kind(MessageDialogKind::Info)
-                    .buttons(MessageDialogButtons::OkCancelCustom("断开".into(), "取消".into()));
+                    .buttons(MessageDialogButtons::OkCancelCustom(pick("断开", "Disconnect").into(), pick("取消", "Cancel").into()));
                 if let Some(w) = self.app.get_webview_window(&label) {
                     d = d.parent(&w);
                 }
@@ -334,7 +387,7 @@ impl ppdesk_core::Ui for TauriUi {
                     .message(format!("{message}\n\n{detail}"))
                     .title(title)
                     .kind(MessageDialogKind::Warning)
-                    .buttons(MessageDialogButtons::OkCancelCustom("允许".into(), "拒绝".into()))
+                    .buttons(MessageDialogButtons::OkCancelCustom(pick("允许", "Allow").into(), pick("拒绝", "Deny").into()))
                     .show(move |allowed| core.with(|a| a.sm.confirm_result(&conn_id, seq, allowed)));
             }
             Effect::CancelConfirm { conn_id } => log::info!("[session] 确认已取消 {conn_id}"),

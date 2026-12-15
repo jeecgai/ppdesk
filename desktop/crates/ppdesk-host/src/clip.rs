@@ -38,6 +38,30 @@ const SEND_HIGH: usize = 4 * 1024 * 1024;
 pub const MSG_TOO_BIG_IMG: &str = "剪贴板图片过大（超过 10 MB），未同步";
 pub const MSG_TOO_BIG_FILES: &str = "剪贴板文件总大小超过 100 MB，未同步";
 
+/// 发给控制端的提示（toast）：`msg` 是中文原句（旧版 / Electron 控制端直接显示），`code` 是稳定的英文代码，
+/// `args` 是英文版要填的参数（键名与英文模板的占位符一致；没有参数时为 Null，发送时不带 args）
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notice {
+    pub msg: String,
+    pub code: &'static str,
+    pub args: Value,
+}
+
+impl Notice {
+    pub fn new(msg: impl Into<String>, code: &'static str, args: Value) -> Notice {
+        Notice { msg: msg.into(), code, args }
+    }
+}
+
+/// 读本机剪贴板失败（应用壳的错误原文只放进 detail；msg 固定中文，旧版控制端照常显示）
+pub fn read_failed(kind: ClipKind, detail: String) -> Notice {
+    let (zh, what) = match kind {
+        ClipKind::Image => ("图片", "image"),
+        _ => ("文件", "files"),
+    };
+    Notice::new(format!("读取剪贴板{zh}失败：{detail}"), "clip-read-failed", json!({"kind": what, "detail": detail}))
+}
+
 /// 剪贴板里是什么（只看类型，不读内容）
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipKind {
@@ -172,10 +196,10 @@ pub fn decode_png(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
 }
 
 /// 图片 → 一批（PNG 超过 [`IMG_MAX`] 返回 Err，提示语与控制端一致）
-pub fn plan_image(width: usize, height: usize, rgba: &[u8]) -> Result<OutBatch, String> {
-    let png = encode_png(width, height, rgba)?;
+pub fn plan_image(width: usize, height: usize, rgba: &[u8]) -> Result<OutBatch, Notice> {
+    let png = encode_png(width, height, rgba).map_err(|e| Notice::new(e.clone(), "clip-encode-failed", json!({"detail": e})))?;
     if png.len() > IMG_MAX {
-        return Err(MSG_TOO_BIG_IMG.into());
+        return Err(Notice::new(MSG_TOO_BIG_IMG, "clip-image-too-big", json!({"size": "10 MB"})));
     }
     Ok(OutBatch {
         bid: new_bid(),
@@ -185,13 +209,13 @@ pub fn plan_image(width: usize, height: usize, rgba: &[u8]) -> Result<OutBatch, 
 }
 
 /// 读到的剪贴板图片 / 文件 → 准备发的一批（阻塞：图片要编码 PNG）。返回 (批次, 跳过的文件夹数)；只有文件夹时 Err
-pub fn plan_media(m: ClipMedia) -> Result<(OutBatch, usize), String> {
+pub fn plan_media(m: ClipMedia) -> Result<(OutBatch, usize), Notice> {
     match m {
         ClipMedia::Image { width, height, rgba } => plan_image(width, height, &rgba).map(|b| (b, 0)),
         ClipMedia::Files(paths) => {
             let (b, skipped) = plan_files(&paths)?;
             if b.items.is_empty() {
-                return Err("剪贴板里只有文件夹，暂不支持同步文件夹".into());
+                return Err(Notice::new("剪贴板里只有文件夹，暂不支持同步文件夹", "clip-only-folders", Value::Null));
             }
             Ok((b, skipped))
         }
@@ -200,7 +224,7 @@ pub fn plan_media(m: ClipMedia) -> Result<(OutBatch, usize), String> {
 
 /// 文件列表 → 一批：跳过文件夹（返回跳过个数）；总大小超过 [`FILES_MAX`] 或个数超过 [`FILES_COUNT_MAX`] 返回 Err。
 /// 没有任何可发的文件时返回的批次 items 为空（调用方当作没有内容）。
-pub fn plan_files(paths: &[PathBuf]) -> Result<(OutBatch, usize), String> {
+pub fn plan_files(paths: &[PathBuf]) -> Result<(OutBatch, usize), Notice> {
     let mut items = Vec::new();
     let mut skipped = 0usize;
     let mut total: u64 = 0;
@@ -215,10 +239,14 @@ pub fn plan_files(paths: &[PathBuf]) -> Result<(OutBatch, usize), String> {
         }
         total = total.saturating_add(md.len());
         if total > FILES_MAX {
-            return Err(MSG_TOO_BIG_FILES.into());
+            return Err(Notice::new(MSG_TOO_BIG_FILES, "clip-files-too-big", json!({"size": "100 MB"})));
         }
         if items.len() >= FILES_COUNT_MAX {
-            return Err(format!("一次最多同步 {FILES_COUNT_MAX} 个文件，未同步"));
+            return Err(Notice::new(
+                format!("一次最多同步 {FILES_COUNT_MAX} 个文件，未同步"),
+                "clip-too-many-files",
+                json!({"max": FILES_COUNT_MAX}),
+            ));
         }
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         items.push(OutItem { name: sanitize_file_name(&name), size: md.len(), src: ItemSrc::Path(p.clone()) });
@@ -404,7 +432,7 @@ mod tests {
                 x as u8
             })
             .collect();
-        assert_eq!(plan_image(w, h, &rgba).err().as_deref(), Some(MSG_TOO_BIG_IMG));
+        assert_eq!(plan_image(w, h, &rgba).err().map(|n| n.msg).as_deref(), Some(MSG_TOO_BIG_IMG));
         let small = vec![255u8; 4 * 4 * 4];
         let b = plan_image(4, 4, &small).unwrap();
         assert_eq!(b.kind, ClipKind::Image);

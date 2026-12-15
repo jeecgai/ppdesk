@@ -43,6 +43,10 @@ fn rand01() -> f64 {
     (n % 1000) as f64 / 999.0
 }
 pub const KICKED_ERROR: &str = "本机 ID 已在其他地方登录";
+/// 服务器地址不是 ws:// / wss://
+pub const ERR_BAD_URL: &str = "服务器地址无效";
+/// 连不上信令服务器（超时、被拒、代理不通等）
+pub const ERR_CONNECT: &str = "无法连接信令服务器";
 
 /// TURN 临时凭证（iceTtl 秒）过半时续期；返回多少毫秒后续期，无需续期返回 None
 pub fn ice_refresh_delay(ice_ttl: &Value) -> Option<u64> {
@@ -290,7 +294,7 @@ async fn connect_once(
     let url = (shared.get_url)();
     let Some((target, tls)) = net::parse_ws_url(&url) else {
         log::warn!("[signaling] 服务器地址无效 {url}");
-        *shared.error.lock().unwrap_or_else(|p| p.into_inner()) = Some("服务器地址无效".into());
+        *shared.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(ERR_BAD_URL.into());
         return Outcome::Reconnect;
     };
     let host = target.host.clone();
@@ -329,7 +333,7 @@ async fn connect_once(
             log::warn!("[signaling] 连接超时 {url}（{via}）");
             picker.failed();
             if !shared.online.load(Ordering::SeqCst) {
-                *shared.error.lock().unwrap_or_else(|p| p.into_inner()) = Some("无法连接信令服务器".into());
+                *shared.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(ERR_CONNECT.into());
             }
             return Outcome::Reconnect;
         }
@@ -338,8 +342,7 @@ async fn connect_once(
             let at = peer.map(|a| format!(" {a}")).unwrap_or_default();
             log::warn!("[signaling] 连接失败 {url}（{via}{at}）{}", error_chain(&e));
             picker.failed();
-            *shared.error.lock().unwrap_or_else(|p| p.into_inner()) =
-                Some(if invalid { "服务器地址无效" } else { "无法连接信令服务器" }.into());
+            *shared.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(if invalid { ERR_BAD_URL } else { ERR_CONNECT }.into());
             return Outcome::Reconnect;
         }
         Ok(Ok(((ws, _), _))) => ws,

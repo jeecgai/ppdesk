@@ -181,8 +181,10 @@ pub fn evaluate(doc: &Value, edition: Edition, current: &str, lang: &str, platfo
 /// 读取并解析 latest.json（普通 GET，见 ppdesk-signal `http.rs`）
 pub async fn fetch(url: &str, edition: Edition, current: &str, lang: &str, platform_key: Option<&str>) -> Result<UpdateInfo, String> {
     let body = ppdesk_signal::http::get(url, MAX_BYTES, TIMEOUT).await?;
-    let doc: Value = serde_json::from_slice(&body).map_err(|e| format!("版本信息不是 JSON：{e}"))?;
-    evaluate(&doc, edition, current, lang, platform_key).ok_or_else(|| "版本信息格式不对".into())
+    let doc: Value = serde_json::from_slice(&body)
+        .map_err(|e| format!("{}{e}", crate::i18n::pick("版本信息不是 JSON：", "Version info is not valid JSON: ")))?;
+    evaluate(&doc, edition, current, lang, platform_key)
+        .ok_or_else(|| crate::i18n::pick("版本信息格式不对", "Unexpected version info format").into())
 }
 
 #[cfg(test)]

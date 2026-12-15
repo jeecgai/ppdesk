@@ -5,6 +5,13 @@
 (function () {
   'use strict';
 
+  // 界面文案翻译（见 common/i18n.js）。host.html 与 Electron 版没有语言信息时 i18n.js 一律返回中文原文；
+  // 没加载 i18n.js 时（万一）退回到直接做占位符替换。
+  var I = window.I18N;
+  var t = I ? I.t : function (s, p) {
+    return p ? s.replace(/\{(\w+)\}/g, function (m, k) { return p[k] != null ? String(p[k]) : m; }) : s;
+  };
+
   var CHUNK_SIZE = 16 * 1024;             // 文件分片 16KB（SPEC 第 5 节）
   var HIGH_WATER = 1024 * 1024;           // bufferedAmount 超过 1MB 时等待
   var LOW_WATER = 256 * 1024;             // bufferedamountlow 阈值
@@ -18,10 +25,11 @@
   var FILE_PAUSE_KEY = '__edFilePaused';
 
   // 画质预设：smooth=2Mbps/30fps/≤1280 宽，balanced=5Mbps/60fps/≤1920 宽，hd=12Mbps/60fps/原始
+  // label 是 getter：读取时按当前语言翻译（不在模块加载时固定），viewer 里 R.QUALITY[x].label 直接用即可
   var QUALITY = {
-    smooth: { label: '流畅', maxBitrate: 2000000, maxFramerate: 30, maxWidth: 1280 },
-    balanced: { label: '均衡', maxBitrate: 5000000, maxFramerate: 60, maxWidth: 1920 },
-    hd: { label: '高清', maxBitrate: 12000000, maxFramerate: 60, maxWidth: 0 }
+    smooth: { get label() { return t('流畅'); }, maxBitrate: 2000000, maxFramerate: 30, maxWidth: 1280 },
+    balanced: { get label() { return t('均衡'); }, maxBitrate: 5000000, maxFramerate: 60, maxWidth: 1920 },
+    hd: { get label() { return t('高清'); }, maxBitrate: 12000000, maxFramerate: 60, maxWidth: 0 }
   };
 
   function isQuality(level) {
@@ -31,9 +39,10 @@
   // 传输清晰度（只影响编码尺寸，不改对方系统分辨率）：
   // auto = 跟随画质档（QUALITY.maxWidth，原有行为）；orig = 原画（不缩小）；1080 / 720 = 缩到 1920×1080 / 1280×720 框内。
   // 用户明确选了清晰度时以它为准（不再受画质档宽度上限限制），码率 / 帧率仍按画质档。
+  // label 同 QUALITY，是读取时翻译的 getter
   var CLARITY = {
-    auto: { label: '自动' },
-    orig: { label: '原画' },
+    auto: { get label() { return t('自动'); } },
+    orig: { get label() { return t('原画'); } },
     '1080': { label: '1080p', w: 1920, h: 1080 },
     '720': { label: '720p', w: 1280, h: 720 }
   };
@@ -173,7 +182,7 @@
   function waitResumed(dc) {
     return new Promise(function (resolve, reject) {
       if (!dc[FILE_PAUSE_KEY]) { resolve(); return; }
-      function fail() { dc.removeEventListener('close', fail); reject(new Error('通道已关闭')); }
+      function fail() { dc.removeEventListener('close', fail); reject(new Error(t('通道已关闭'))); }
       dc.__edResume = function () { dc.removeEventListener('close', fail); resolve(); };
       dc.addEventListener('close', fail);
     });
@@ -182,7 +191,7 @@
   /** 等待 DataChannel 缓冲降到阈值以下 */
   function waitBufferedLow(dc) {
     return new Promise(function (resolve, reject) {
-      if (dc.readyState !== 'open') { reject(new Error('通道已关闭')); return; }
+      if (dc.readyState !== 'open') { reject(new Error(t('通道已关闭'))); return; }
       if (dc.bufferedAmount <= dc.bufferedAmountLowThreshold) { resolve(); return; }
       function done() {
         dc.removeEventListener('bufferedamountlow', done);
@@ -192,7 +201,7 @@
       function fail() {
         dc.removeEventListener('bufferedamountlow', done);
         dc.removeEventListener('close', fail);
-        reject(new Error('通道已关闭'));
+        reject(new Error(t('通道已关闭')));
       }
       dc.addEventListener('bufferedamountlow', done);
       dc.addEventListener('close', fail);
@@ -206,22 +215,22 @@
   async function sendFile(dc, file, opts) {
     opts = opts || {};
     var id = opts.id || uuid();
-    if (!dc || dc.readyState !== 'open') throw new Error('文件通道未就绪');
+    if (!dc || dc.readyState !== 'open') throw new Error(t('文件通道未就绪'));
     dc.bufferedAmountLowThreshold = LOW_WATER;
     var size = file.size;
     var start = { t: 'file-start', id: id, name: file.name, size: size };
     if (opts.extra) Object.keys(opts.extra).forEach(function (k) { start[k] = opts.extra[k]; });
     if (!sendJson(dc, start)) {
-      throw new Error('文件通道未就绪');
+      throw new Error(t('文件通道未就绪'));
     }
     var sent = 0;
     var lastReport = 0;
     while (sent < size) {
-      if (opts.isCancelled && opts.isCancelled()) throw new Error('已取消');
+      if (opts.isCancelled && opts.isCancelled()) throw new Error(t('已取消'));
       var blockEnd = Math.min(size, sent + READ_BLOCK);
       var block = await file.slice(sent, blockEnd).arrayBuffer();
       for (var off = 0; off < block.byteLength; off += CHUNK_SIZE) {
-        if (dc.readyState !== 'open') throw new Error('连接已断开');
+        if (dc.readyState !== 'open') throw new Error(t('连接已断开'));
         if (dc[FILE_PAUSE_KEY]) await waitResumed(dc);
         if (dc.bufferedAmount > HIGH_WATER) await waitBufferedLow(dc);
         var piece = block.slice(off, Math.min(block.byteLength, off + CHUNK_SIZE));
@@ -235,7 +244,7 @@
       }
     }
     if (opts.onProgress) opts.onProgress(sent, size);
-    if (!sendJson(dc, { t: 'file-end', id: id })) throw new Error('连接已断开');
+    if (!sendJson(dc, { t: 'file-end', id: id })) throw new Error(t('连接已断开'));
     return id;
   }
 
@@ -332,7 +341,7 @@
     }
     return {
       relay: !!via,
-      label: via ? '中转' : '直连',
+      label: via ? t('中转') : t('直连'),
       localType: lt,
       remoteType: rt,
       protocol: protocol,
@@ -340,12 +349,12 @@
     };
   }
 
-  /** 连接类型的展示文字：'直连' / '中转 TLS' / '中转（对方）' */
+  /** 连接类型的展示文字：'直连' / '中转 TLS' / '中转（对方）'（英文：Direct / Relay TLS / Relay (peer)） */
   function pathText(path) {
     if (!path) return '';
-    if (!path.relay) return '直连';
-    if (path.protocol) return '中转 ' + path.protocol.toUpperCase();
-    return path.via === 'remote' ? '中转（对方）' : '中转';
+    if (!path.relay) return t('直连');
+    if (path.protocol) return t('中转 {proto}', { proto: path.protocol.toUpperCase() });
+    return path.via === 'remote' ? t('中转（对方）') : t('中转');
   }
 
   // ---------------------------------------------------------------- ICE 排障信息
@@ -447,9 +456,9 @@
 
   /** 候选对最近有没有在收发：用于在多个「已提名」的候选对里挑真正在用的那个 */
   function pairActivity(p) {
-    var t = Math.max(Number(p.lastPacketReceivedTimestamp) || 0, Number(p.lastPacketSentTimestamp) || 0);
+    var ts = Math.max(Number(p.lastPacketReceivedTimestamp) || 0, Number(p.lastPacketSentTimestamp) || 0);
     var b = (Number(p.bytesReceived) || 0) + (Number(p.bytesSent) || 0);
-    return [t, b];
+    return [ts, b];
   }
 
   /**
@@ -471,11 +480,11 @@
       function (p) { return p.nominated && p.state === 'succeeded'; },
       function (p) { return p.state === 'succeeded'; }
     ];
-    for (var t = 0; t < tiers.length; t++) {
+    for (var k = 0; k < tiers.length; k++) {
       var best = null;
       var bestAct = null;
       all.forEach(function (p) {
-        if (!tiers[t](p)) return;
+        if (!tiers[k](p)) return;
         var a = pairActivity(p);
         if (!best || a[0] > bestAct[0] || (a[0] === bestAct[0] && a[1] > bestAct[1])) { best = p; bestAct = a; }
       });
@@ -535,7 +544,7 @@
     }
     out.lan = lanInfo(locals, remotes);
     if (out.path && out.path.relay && (out.lan.sameSubnet || out.lan.sameNat)) {
-      out.lanHint = '局域网直连失败';
+      out.lanHint = t('局域网直连失败');
       out.path.lanHint = out.lanHint;
     }
     if (out.path) out.path.proxy = out.lan.proxy;
@@ -569,31 +578,33 @@
       var k = c.type + '/' + (c.relayProtocol || c.protocol || '?') + (c.kind && c.kind !== 'unknown' ? ':' + c.kind : '');
       m[k] = (m[k] || 0) + 1;
     });
-    return Object.keys(m).map(function (k) { return k + (m[k] > 1 ? '×' + m[k] : ''); }).join(' ') || '无';
+    return Object.keys(m).map(function (k) { return k + (m[k] > 1 ? '×' + m[k] : ''); }).join(' ') || t('无');
   }
 
   /** 一行日志：选中候选对 + 双方候选统计 + 候选对状态 */
   function formatIceSummary(sum) {
-    if (!sum) return '无 ICE 统计';
+    if (!sum) return t('无 ICE 统计');
     var parts = [];
     if (sum.selected) {
-      parts.push('选中 ' + pathText(sum.path) + '：本地 ' + candText(sum.selected.local) + ' ⇄ 对方 ' + candText(sum.selected.remote) +
-        (sum.selected.rtt != null ? ' RTT ' + sum.selected.rtt + 'ms' : ''));
+      parts.push(t('选中 {path}：本地 {local} ⇄ 对方 {remote}', {
+        path: pathText(sum.path), local: candText(sum.selected.local), remote: candText(sum.selected.remote)
+      }) + (sum.selected.rtt != null ? ' RTT ' + sum.selected.rtt + 'ms' : ''));
     } else {
-      parts.push('尚无选中的候选对');
+      parts.push(t('尚无选中的候选对'));
     }
-    parts.push('本地候选 ' + countTypes(sum.local));
-    parts.push('对方候选 ' + countTypes(sum.remote));
-    parts.push('候选对 ' + (Object.keys(sum.pairs).map(function (k) { return k + '×' + sum.pairs[k]; }).join(' ') || '无'));
+    parts.push(t('本地候选 {list}', { list: countTypes(sum.local) }));
+    parts.push(t('对方候选 {list}', { list: countTypes(sum.remote) }));
+    var pairText = Object.keys(sum.pairs).map(function (k) { return k + '×' + sum.pairs[k]; }).join(' ');
+    parts.push(t('候选对 {list}', { list: pairText || t('无') }));
     if (sum.lan) {
       var flags = [];
-      if (sum.lan.sameSubnet) flags.push('同一网段');
-      else if (sum.lan.sameNat) flags.push('同一公网出口');
-      if (sum.lan.proxy) flags.push('本机有代理 TUN 网卡');
-      if (flags.length) parts.push(flags.join('，'));
+      if (sum.lan.sameSubnet) flags.push(t('同一网段'));
+      else if (sum.lan.sameNat) flags.push(t('同一公网出口'));
+      if (sum.lan.proxy) flags.push(t('本机有代理 TUN 网卡'));
+      if (flags.length) parts.push(flags.join(t('，')));
     }
     if (sum.lanHint) parts.push('⚠ ' + sum.lanHint);
-    return parts.join('；');
+    return parts.join(t('；'));
   }
 
   /** 选中候选对的指纹（变化时重新记日志） */
@@ -628,11 +639,11 @@
   function lanHintDetail(path, platform) {
     if (!path || !path.lanHint) return '';
     // 只凭「网段相同 / 公网出口相同」判断，两台电脑可能其实不通（不同的 Wi-Fi 恰好都是 192.168.1.x、路由器隔离 Wi-Fi 和有线），放在第一条
-    var reasons = ['两台电脑其实不在同一个网络（例如连的是不同的 Wi-Fi，或路由器隔离了 Wi-Fi 和有线），只是地址段相同'];
-    if (platform === 'mac') reasons.push('本机的 PP远程 没有「本地网络」权限（系统设置 › 隐私与安全性 › 本地网络，打开 PP远程 后重新连接）');
-    reasons.push(path.proxy ? '本机开着代理软件的 TUN/增强模式（如 Clash），局域网流量被它接管' : '代理软件（如 Clash 的 TUN/增强模式）接管了局域网流量');
-    reasons.push('对方电脑的防火墙拦截了 PP远程');
-    return '双方地址在同一网段（像在同一局域网），但直连失败，已改走中转服务器（延迟更高、画质受限）。可能原因：\n' +
+    var reasons = [t('两台电脑其实不在同一个网络（例如连的是不同的 Wi-Fi，或路由器隔离了 Wi-Fi 和有线），只是地址段相同')];
+    if (platform === 'mac') reasons.push(t('本机的 PP远程 没有「本地网络」权限（系统设置 › 隐私与安全性 › 本地网络，打开 PP远程 后重新连接）'));
+    reasons.push(path.proxy ? t('本机开着代理软件的 TUN/增强模式（如 Clash），局域网流量被它接管') : t('代理软件（如 Clash 的 TUN/增强模式）接管了局域网流量'));
+    reasons.push(t('对方电脑的防火墙拦截了 PP远程'));
+    return t('双方地址在同一网段（像在同一局域网），但直连失败，已改走中转服务器（延迟更高、画质受限）。可能原因：') + '\n' +
       reasons.map(function (r, i) { return (i + 1) + '. ' + r; }).join('\n');
   }
 
@@ -799,7 +810,7 @@
    * 例（被控端）：采集 30fps 编码 30fps 发送 1.2 Mbps 目标 4.8 Mbps 可用 5.6 Mbps 1920×1080 受限 none
    */
   function formatVideoLog(prev, cur, direction, extra) {
-    if (!cur || !cur.has) return '无视频统计';
+    if (!cur || !cur.has) return t('无视频统计');
     var dt = prev && prev.has && cur.ts > prev.ts ? (cur.ts - prev.ts) / 1000 : 0;
     var p = prev && prev.has ? prev : cur;
     var parts = [];
@@ -809,47 +820,47 @@
         var capSize = cur.capWidth ? '(' + cur.capWidth + '×' + cur.capHeight + ')' : '';
         if (p !== cur && p.capId !== cur.capId) {
           // 这段时间里重新抓过屏：新采集源的帧数从 0 算起，没法和上次相减，别记成「采集 0fps」误导排查
-          parts.push('采集 --fps' + capSize + '（期间重新抓屏）');
+          parts.push(t('采集 --fps{cap}（期间重新抓屏）', { cap: capSize }));
         } else {
-          parts.push('采集 ' + perSec(cur, p, 'capFrames', dt).toFixed(1) + 'fps' + capSize);
+          parts.push(t('采集 {fps}fps{cap}', { fps: perSec(cur, p, 'capFrames', dt).toFixed(1), cap: capSize }));
         }
       }
-      parts.push('编码 ' + perSec(cur, p, 'frames', dt).toFixed(1) + 'fps');
-      parts.push('发送 ' + formatBitrate(perSec(cur, p, 'bytes', dt) * 8));
-      if (cur.target) parts.push('目标 ' + formatBitrate(cur.target));
-      if (cur.avail) parts.push('可用带宽 ' + formatBitrate(cur.avail));
+      parts.push(t('编码 {fps}fps', { fps: perSec(cur, p, 'frames', dt).toFixed(1) }));
+      parts.push(t('发送 {bps}', { bps: formatBitrate(perSec(cur, p, 'bytes', dt) * 8) }));
+      if (cur.target) parts.push(t('目标 {bps}', { bps: formatBitrate(cur.target) }));
+      if (cur.avail) parts.push(t('可用带宽 {bps}', { bps: formatBitrate(cur.avail) }));
       parts.push(size);
-      var lim = '受限 ' + (cur.limit || '?');
+      var reason = cur.limit || '?';
+      var busy = [];
       if (cur.limitDur && p.limitDur && dt) {
-        var busy = ['cpu', 'bandwidth', 'other'].map(function (k) {
+        busy = ['cpu', 'bandwidth', 'other'].map(function (k) {
           var d = (cur.limitDur[k] || 0) - (p.limitDur[k] || 0);
           return d > 0.05 ? k + ' ' + d.toFixed(1) + 's' : '';
         }).filter(Boolean);
-        if (busy.length) lim += '（' + busy.join(' ') + '）';
       }
-      parts.push(lim);
+      parts.push(busy.length ? t('受限 {reason}（{busy}）', { reason: reason, busy: busy.join(' ') }) : t('受限 {reason}', { reason: reason }));
       var kf = (cur.keyFrames || 0) - (p.keyFrames || 0);
       var pli = (cur.pli || 0) - (p.pli || 0);
-      if (kf > 0 || pli > 0) parts.push('关键帧 +' + kf + ' PLI +' + pli);
+      if (kf > 0 || pli > 0) parts.push(t('关键帧 +{kf} PLI +{pli}', { kf: kf, pli: pli }));
     } else {
-      parts.push('接收 ' + perSec(cur, p, 'recvFrames', dt).toFixed(1) + 'fps');
-      parts.push('解码 ' + perSec(cur, p, 'frames', dt).toFixed(1) + 'fps');
-      parts.push('码率 ' + formatBitrate(perSec(cur, p, 'bytes', dt) * 8));
+      parts.push(t('接收 {fps}fps', { fps: perSec(cur, p, 'recvFrames', dt).toFixed(1) }));
+      parts.push(t('解码 {fps}fps', { fps: perSec(cur, p, 'frames', dt).toFixed(1) }));
+      parts.push(t('码率 {bps}', { bps: formatBitrate(perSec(cur, p, 'bytes', dt) * 8) }));
       parts.push(size);
       var dropped = (cur.dropped || 0) - (p.dropped || 0);
-      if (dropped > 0) parts.push('丢弃 ' + dropped + ' 帧');
+      if (dropped > 0) parts.push(t('丢弃 {n} 帧', { n: dropped }));
       var fz = (cur.freezes || 0) - (p.freezes || 0);
-      if (fz > 0) parts.push('卡顿 ' + fz + ' 次 ' + Math.max(0, (cur.freezeDur || 0) - (p.freezeDur || 0)).toFixed(1) + 's');
+      if (fz > 0) parts.push(t('卡顿 {n} 次 {sec}s', { n: fz, sec: Math.max(0, (cur.freezeDur || 0) - (p.freezeDur || 0)).toFixed(1) }));
       var lost = (cur.lost || 0) - (p.lost || 0);
-      if (lost > 0) parts.push('丢包 ' + lost);
-      if (cur.jitter != null) parts.push('抖动 ' + cur.jitter + 'ms');
+      if (lost > 0) parts.push(t('丢包 {n}', { n: lost }));
+      if (cur.jitter != null) parts.push(t('抖动 {ms}ms', { ms: cur.jitter }));
       // 本端解码不了时会不停向对方要关键帧（PLI/FIR），对方画面卡住时先看这里
       var ikf = (cur.keyFrames || 0) - (p.keyFrames || 0);
       var ipli = (cur.pli || 0) - (p.pli || 0) + (cur.fir || 0) - (p.fir || 0);
       var inack = (cur.nack || 0) - (p.nack || 0);
-      if (ikf > 0 || ipli > 0 || inack > 0) parts.push('关键帧 +' + ikf + ' PLI +' + ipli + ' NACK +' + inack);
+      if (ikf > 0 || ipli > 0 || inack > 0) parts.push(t('关键帧 +{kf} PLI +{pli} NACK +{nack}', { kf: ikf, pli: ipli, nack: inack }));
     }
-    if (extra && typeof extra.cursor === 'number' && dt) parts.push('光标 ' + (extra.cursor / dt).toFixed(1) + '次/s');
+    if (extra && typeof extra.cursor === 'number' && dt) parts.push(t('光标 {rate}次/s', { rate: (extra.cursor / dt).toFixed(1) }));
     if (cur.impl) parts.push(cur.impl);
     return parts.join(' ');
   }
@@ -880,7 +891,11 @@
   //   local ：显示本机指针（立即响应），形状跟随对方当前的指针形状；对方画面里的指针会稍晚跟上（看到两个指针）。
   // 被控端抓屏画面里本来就带系统指针（Chromium 抓屏一定会把指针画进去，见 docs/field-notes.md），去不掉，
   // 所以默认 remote；被控端声明画面里没有指针（cur-caps inFrame:false）时只能用 local。
-  var CURSOR_MODES = { remote: '只显示对方的指针', local: '显示本机指针' };
+  // 显示名是 getter，读取时按当前语言翻译
+  var CURSOR_MODES = {
+    get remote() { return t('只显示对方的指针'); },
+    get local() { return t('显示本机指针'); }
+  };
   var CURSOR_MODE_DEFAULT = 'remote';
   function isCursorMode(v) { return v === 'remote' || v === 'local'; }
   /** 实际是否隐藏本机指针：mode 为用户选择，inFrame 为对方画面里是否带指针（未知时按带指针算） */
@@ -928,7 +943,7 @@
     if (p === 'mac') return 'macOS';
     if (p === 'win') return 'Windows';
     if (p === 'linux') return 'Linux';
-    return '未知系统';
+    return t('未知系统');
   }
 
   /** 当前渲染进程所在系统（被控端 host 窗口没有 platform 字段时用） */
@@ -985,9 +1000,9 @@
   /** 一句话版本（弹出提示用，单行） */
   function lanHintShort(path, platform) {
     if (!path || !path.lanHint) return '';
-    return '双方地址在同一网段，但直连失败，已改走中转（延迟更高）。可能两台电脑不在同一个网络（如连了不同的 Wi-Fi）；' + (platform === 'mac' ?
-      '如果确实在同一网络，请在「系统设置 › 隐私与安全性 › 本地网络」里打开 PP远程，或关闭代理软件的 TUN 模式后重新连接' :
-      '如果确实在同一网络，可能是代理软件（TUN 模式）或防火墙拦截了局域网连接');
+    return t('双方地址在同一网段，但直连失败，已改走中转（延迟更高）。可能两台电脑不在同一个网络（如连了不同的 Wi-Fi）；') + (platform === 'mac' ?
+      t('如果确实在同一网络，请在「系统设置 › 隐私与安全性 › 本地网络」里打开 PP远程，或关闭代理软件的 TUN 模式后重新连接') :
+      t('如果确实在同一网络，可能是代理软件（TUN 模式）或防火墙拦截了局域网连接'));
   }
 
   /**
@@ -996,14 +1011,14 @@
    */
   function localNetworkPrompt(path, platform, appName) {
     if (!path || !path.lanHint || platform !== 'mac') return null;
-    var name = appName || 'PP远程';
+    var name = appName || t('PP远程');
     return {
-      title: '局域网直连失败，已改走中转',
-      message: '你和对方的地址在同一网段（像在同一局域网），但本次连接走了中转服务器（延迟更高、画质受限）。\n\n' +
-        '如果两台电脑连的其实不是同一个网络（例如不同的 Wi-Fi），走中转是正常的，可以忽略这条提示。\n\n' +
-        '如果确实在同一网络，最常见的原因是 macOS 没有给「' + name + '」本地网络权限（重装或更新后系统会重新询问，点过「不允许」就会一直走中转）。\n\n' +
-        '请在「系统设置 › 隐私与安全性 › 本地网络」里打开「' + name + '」，然后断开重新连接。' +
-        (path.proxy ? '\n\n如果已经打开，可能是代理软件的 TUN / 增强模式（如 Clash）接管了局域网流量。' : '')
+      title: t('局域网直连失败，已改走中转'),
+      message: t('你和对方的地址在同一网段（像在同一局域网），但本次连接走了中转服务器（延迟更高、画质受限）。') + '\n\n' +
+        t('如果两台电脑连的其实不是同一个网络（例如不同的 Wi-Fi），走中转是正常的，可以忽略这条提示。') + '\n\n' +
+        t('如果确实在同一网络，最常见的原因是 macOS 没有给「{name}」本地网络权限（重装或更新后系统会重新询问，点过「不允许」就会一直走中转）。', { name: name }) + '\n\n' +
+        t('请在「系统设置 › 隐私与安全性 › 本地网络」里打开「{name}」，然后断开重新连接。', { name: name }) +
+        (path.proxy ? '\n\n' + t('如果已经打开，可能是代理软件的 TUN / 增强模式（如 Clash）接管了局域网流量。') : '')
     };
   }
 

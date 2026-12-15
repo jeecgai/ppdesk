@@ -79,6 +79,13 @@ impl Core {
     pub fn new(cfg: CoreConfig) -> Core {
         let mut store = Store::open(&cfg.user_data);
         store.set_vault(cfg.vault.clone());
+        let lang = crate::i18n::apply(&store.data.language);
+        log::info!(
+            "[main] 界面语言 {}（设置「{}」，系统 {}）",
+            lang.code(),
+            store.data.language,
+            crate::i18n::system_locale().unwrap_or_default()
+        );
         let transport = Arc::new(SignalTransport(OnceLock::new()));
         let sm = SessionManager::new(
             store,

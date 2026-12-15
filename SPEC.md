@@ -132,16 +132,16 @@ host 创建三个通道：
 | C→H | `{t:'clarity', v:'auto'\|'orig'\|'1080'\|'720'}` 传输清晰度（只改编码尺寸，见下「分辨率」） |
 | C→H | `{t:'res-get'}` 重新读分辨率列表；`{t:'res-set', w, h}` 修改对方当前显示器的系统分辨率（必须是 res-list 里的档）；`{t:'res-reset'}` 立即恢复原分辨率 |
 | H→C | `{t:'res-list', loading:true}` ctrl 打开时立即发（表示支持分辨率功能、正在读取）；随后 `{t:'res-list', displayId, supported, reason, msg, modes:[{w,h,cur,rec}], current:{w,h}, original:{w,h}\|null, busy}`，切换显示器、分辨率变化后重发。reason：`rdp` / `unsupported` / `no-device` / `error`；`original` 不为空表示本机分辨率被（某个会话）改过 |
-| H→C | `{t:'res-result', ok, reset, w, h, reason, msg}` 修改 / 恢复的结果；reason：`busy` / `bad-mode` / `failed` / `rdp` / `unsupported` / `no-device` |
+| H→C | `{t:'res-result', ok, reset, w, h, reason, msg}` 修改 / 恢复的结果；reason：`busy` / `bad-mode` / `failed` / `rdp` / `unsupported` / `no-device`。Rust 被控端另带 `code`（稳定英文代码，如 `res-failed`）和可选 `args`（键名与英文模板占位符一致，如 `{detail}`）；`msg` 始终是中文原句，旧版控制端只看它 |
 | H→C | `{t:'displays', list:[{id,name,width,height,primary}], current}` 连接建立后和切换后发送 |
 | H→C | `{t:'clip', text}` 被控端剪贴板变化（host 每 1s 轮询主进程，变化才发）。DataChannel 单条消息上限是 SCTP maxMessageSize（Chromium 256KB），剪贴板按 JSON 序列化后的 UTF-8 字节限制在 200KB，超出不同步并 toast 提示；发送成功后才记为已同步 |
-| H→C | `{t:'toast', msg}` |
+| H→C | `{t:'toast', msg, code?, args?}` `msg` 是中文原句（旧版 / Electron 控制端只显示它，保持不变）；Rust 被控端另带 `code`（稳定英文小写短代码，如 `clip-text-too-big`，不依赖本机语言）和可选 `args`（键名与英文模板占位符一致，如 `{size}`）。控制端英文界面按 `code` 查词典 `peer::<code>`，没有则显示 `msg` |
 | H→C | `{t:'abr', auto, bitrate, ceiling, loss, rtt}` 弱网自适应码率状态变化时发送：`auto` 为 bitrate < ceiling（档位上限），viewer 统计栏显示「自动降码率」，悬停显示丢包率/RTT |
 | H→C | `{t:'cur', x, y, s?}` / `{t:'cur', hide:true}` 被控端本机光标在当前显示器上的位置（0..1），host 每 33ms 查一次主进程（`screen.getCursorScreenPoint`），位置或形状变化才发；不在当前显示器上发 hide。`s` 为指针形状，只在变化时带：`arrow` / `text` / `hand` / `wait` / `progress` / `crosshair` / `move` / `ew-resize` / `ns-resize` / `nwse-resize` / `nesw-resize` / `not-allowed` / `help` / `none`（目前只有 Windows host 能取到：常驻 PowerShell 子进程调 GetCursorInfo，见 `src/main/cursor-shape.js`）。对方自己移动鼠标时由控制端画出来（见第 9 节） |
 | H→C | `{t:'cur-caps', inFrame}` ctrl 打开时发：抓屏画面里是否带系统指针。Electron 的抓屏一定带（Chromium 把指针画进画面，关不掉），只有假屏幕 desktop 模式为 false；旧版 host 不发，控制端按 true 处理 |
 | 双向 | `{t:'ping', ts}` / `{t:'pong', ts}` 测延迟，2s 一次 |
 
-`file` 通道：`{t:'file-start', id, name, size}` → 若干 ArrayBuffer → `{t:'file-end', id}`；接收方把分片攒到约 1MB 再写盘，待写入超过 8MB 时回 `{t:'file-pause'}`，降到 2MB 以下回 `{t:'file-resume'}`，发送方据此暂停/继续；接收方存到「下载」目录（重名自动加 (1)），完成后回 `{t:'file-done', id, path}`（在 ctrl 通道回也可以，统一走 file 通道的 JSON 文本消息）。控制端可把文件拖进 viewer 窗口或点工具栏「发送文件」发给被控端。本期只做 控制端 → 被控端。
+`file` 通道：`{t:'file-start', id, name, size}` → 若干 ArrayBuffer → `{t:'file-end', id}`；接收方把分片攒到约 1MB 再写盘，待写入超过 8MB 时回 `{t:'file-pause'}`，降到 2MB 以下回 `{t:'file-resume'}`，发送方据此暂停/继续；接收方存到「下载」目录（重名自动加 (1)），完成后回 `{t:'file-done', id, path}`（在 ctrl 通道回也可以，统一走 file 通道的 JSON 文本消息）。失败时 `error` 是中文原句，Rust 被控端另带 `code` / `args`（同 toast，如 `file-write-failed`、`args:{detail}`）。控制端可把文件拖进 viewer 窗口或点工具栏「发送文件」发给被控端。本期只做 控制端 → 被控端。
 
 ### 弱网自适应码率（host）
 host 每 2s 读 `getStats` 的视频 `outbound-rtp.packetsSent` 与 `remote-inbound-rtp.packetsLost / roundTripTime`，按两次采样差值算丢包率（发包 < 20 个不判断），在用户所选画质档位的 `maxBitrate` 之下调整编码器 `maxBitrate`：丢包 > 5% 立即降 30%（下限 max(300 Kbps, 档位 10%)）；丢包 < 1% 持续 10s 后每 2s 回升档位上限的 10%，直到上限；1%~5% 保持并重新计时。用户切换画质档位时从新档位上限重新开始；切换显示器保留当前自适应码率。纯逻辑在 `rtc-common.js`（`computeLossRate` / `createAbrState` / `abrStep`），有单元测试。

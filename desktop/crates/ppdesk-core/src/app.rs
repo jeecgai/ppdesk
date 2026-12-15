@@ -1,6 +1,7 @@
 //! 应用状态（AppState）与主窗口命令：移植自 Electron 版 `src/main/main.js` 的 buildState 与 `app:*` IPC 处理。
 //! 参数校验规则、错误文案与 Electron 版逐字相同。
 
+use crate::i18n::pick;
 use crate::session::SessionManager;
 use crate::store::{js_len, js_slice, QUALITIES, VERIFY_MODES};
 use serde_json::{json, Value};
@@ -40,6 +41,8 @@ pub struct SettingsOutcome {
     pub restart_signaling: bool,
     pub rename: Option<String>,
     pub launch_at_login: Option<bool>,
+    /// 界面语言变了（已切换全局语言）：原生菜单、托盘要重建
+    pub language_changed: bool,
 }
 
 fn parse_url_scheme_host(url: &str) -> Option<(String, String)> {
@@ -98,6 +101,16 @@ pub fn valid_ws_url(url: &str) -> bool {
     matches!(parse_url_scheme_host(url), Some((s, _)) if s == "ws" || s == "wss") && !url.chars().any(|c| c.is_whitespace())
 }
 
+/// 信令层的错误文字（ppdesk-signal 只写中文原句）→ 按当前语言显示；没有对应译文的原样返回
+pub fn signal_error_text(s: &str) -> String {
+    match s {
+        ppdesk_signal::KICKED_ERROR => pick(ppdesk_signal::KICKED_ERROR, "This device ID is signed in somewhere else").into(),
+        ppdesk_signal::ERR_BAD_URL => pick(ppdesk_signal::ERR_BAD_URL, "Invalid server address").into(),
+        ppdesk_signal::ERR_CONNECT => pick(ppdesk_signal::ERR_CONNECT, "Cannot connect to the signaling server").into(),
+        other => other.to_string(),
+    }
+}
+
 impl AppCore {
     pub fn effective_server_url(&self) -> String {
         self.info.env_server.clone().unwrap_or_else(|| self.sm.store.data.server_url.clone())
@@ -115,7 +128,7 @@ impl AppCore {
             "serverUrlLocked": self.info.env_server.is_some(),
             "serverInsecure": is_insecure_server(&url),
             "serverSecure": url.to_ascii_lowercase().starts_with("wss://"),
-            "serverError": sig.error(),
+            "serverError": sig.error().map(|e| signal_error_text(&e)),
             "allowRemote": d.allow_remote,
             "verifyMode": d.verify_mode,
             "tempCode": d.temp_code,
@@ -125,6 +138,9 @@ impl AppCore {
             "launchAtLogin": d.launch_at_login,
             "defaultQuality": d.default_quality,
             "updateAutoCheck": d.update_auto_check,
+            // 界面语言：设置值（"" 跟随系统）和实际使用的语言（zh-CN / en）
+            "language": d.language,
+            "lang": crate::i18n::current().code(),
             "activeSessions": self.sm.get_active_sessions(),
             "hostLockedUntil": self.sm.host_locked_until(),
             "version": self.info.version,
@@ -162,10 +178,10 @@ impl AppCore {
         }
         let n = js_len(pw);
         if !(6..=32).contains(&n) {
-            return json!({"ok": false, "error": "固定密码需为 6-32 位"});
+            return json!({"ok": false, "error": pick("固定密码需为 6-32 位", "The permanent password must be 6-32 characters")});
         }
         if !pw.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-            return json!({"ok": false, "error": "固定密码只能包含字母、数字和英文符号"});
+            return json!({"ok": false, "error": pick("固定密码只能包含字母、数字和英文符号", "The permanent password can only contain letters, digits and English symbols")});
         }
         self.sm.store.set_fixed_password(pw);
         json!({"ok": true})
@@ -181,7 +197,7 @@ impl AppCore {
             let s = v.as_str().filter(|s| js_len(s) <= 200).ok_or_else(bad)?;
             let name = js_slice(s.trim_matches(ppdesk_auth::is_js_space), 64);
             if name.is_empty() {
-                return Err("设备名不能为空".into());
+                return Err(pick("设备名不能为空", "Device name cannot be empty").into());
             }
             patch.device_name = name;
         }
@@ -195,7 +211,7 @@ impl AppCore {
             let s = v.as_str().filter(|s| js_len(s) <= 512).ok_or_else(bad)?;
             let url = s.trim_matches(ppdesk_auth::is_js_space);
             if !valid_ws_url(url) {
-                return Err("服务器地址需以 ws:// 或 wss:// 开头".into());
+                return Err(pick("服务器地址需以 ws:// 或 wss:// 开头", "The server address must start with ws:// or wss://").into());
             }
             patch.server_url = url.into();
         }
@@ -211,6 +227,10 @@ impl AppCore {
         if let Some(v) = p.get("updateAutoCheck") {
             patch.update_auto_check = v.as_bool().ok_or_else(bad)?;
         }
+        if let Some(v) = p.get("language") {
+            let l = v.as_str().filter(|l| crate::i18n::SETTINGS.contains(l)).ok_or_else(bad)?;
+            patch.language = l.into();
+        }
         let prev_url = self.sm.store.data.server_url.clone();
         let prev_name = self.sm.store.data.device_name.clone();
         self.sm.store.data = patch;
@@ -222,13 +242,17 @@ impl AppCore {
         if p.contains_key("serverUrl") && d.server_url != prev_url && self.info.env_server.is_none() {
             out.restart_signaling = true;
         }
+        if p.contains_key("language") {
+            let prev = crate::i18n::current();
+            out.language_changed = crate::i18n::apply(&d.language) != prev;
+        }
         Ok(out)
     }
 
     pub fn connect(&mut self, target: &Value) -> Value {
         match target.as_str() {
             Some(s) if js_len(s) <= 32 => self.sm.connect(s),
-            _ => json!({"ok": false, "error": "设备 ID 应为 9 位数字"}),
+            _ => json!({"ok": false, "error": pick("设备 ID 应为 9 位数字", "Device ID must be 9 digits")}),
         }
     }
 

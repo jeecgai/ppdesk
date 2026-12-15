@@ -378,7 +378,8 @@ trait Encoder: Send {
 - 坐标：`px = bounds.x + min(x·bounds.width, width−1)`，y 同理，四舍五入。mac 的 bounds 用逻辑点（`CGDisplayBounds`），Windows 直接用物理像素矩形（Per-Monitor V2 下不需要 Electron 的 dipToScreenPoint）。
 - **macOS（CGEvent）**：`CGEventCreateMouseEvent` / `CGEventCreateKeyboardEvent` + `CGEventPost(kCGHIDEventTap)`。自己维护修饰键状态并设置 `CGEventFlags`。双击：`md` 带 `n≥2` 时给按下和抬起都设 `kCGMouseEventClickState = n`（比 Electron 版「发一次完整双击并吞掉下一个 mu」更准确，但 e2e 观察到的结果相同）。拖动时发 `LeftMouseDragged`。滚轮：`CGEventCreateScrollWheelEvent(pixel)`，量 = `max(1, round(|d|))`，方向保持 `dy>0` 向下。需要「辅助功能」权限，`AXIsProcessTrusted()` 为假时首次注入 toast 提示。
 - **Windows（SendInput）**：键盘用扫描码 `KEYEVENTF_SCANCODE`（扩展键加 `KEYEVENTF_EXTENDEDKEY`），与键盘布局无关；多媒体键用 VK。鼠标用 `MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK`，坐标换算到 0..65535 的虚拟桌面范围。滚轮 `MOUSEEVENTF_WHEEL/HWHEEL`，单位换算 M4 在 win188 上实测，对齐 Electron 版（libnut）的滚动距离。UIPI：非管理员进程无法操作管理员窗口和 UAC 桌面，沿用 UAC 提示 toast。
-- **Ctrl+Alt+Del**：被控端是 Windows 且 combo 含 Ctrl+Alt+Delete（或 NumpadDecimal）时忽略，toast「Windows 系统限制，无法远程发送 Ctrl+Alt+Del」。
+- **Ctrl+Alt+Del**：被控端是 Windows 且 combo 含 Ctrl+Alt+Delete（或 NumpadDecimal）时忽略，toast「Windows 系统限制，无法远程发送 Ctrl+Alt+Del」（带 `code: ctrl-alt-del-blocked`）。
+- **被控端提示的 code / args（协议）**：被控端发给控制端的 toast、`file-done` 的 `error`、`res-result` 的 `msg`、`ssh-pair-result` 的 `reason` 都是中文原句（旧版控制端只认它），同一消息里另带 `code`（稳定英文小写短代码，不依赖本机语言）和可选 `args`（键名与英文模板占位符一致）。控制端英文界面按 `code` 查词典 `peer::<code>`（`common/locales/en-peer.js`），没有则显示中文原句。新增提示时：保留中文原句，加一个新 code 并补英文词条。
 - **键码表**：`keymap.rs` 是一张静态表 `code → (mac kVK, win scancode+ext, win VK, nut 名)`，覆盖 keymap.js 的全部 code（字母、数字、Numpad、F1–F24、方向、左右修饰键、CapsLock、Fn、编辑键、标点、Numpad 运算、多媒体）。`nut 名` 只用于 FAKE_INPUT 日志的 `mapped` 字段（现有 e2e 断言 `KeyA → 'A'`、`MetaLeft → 'LeftSuper'`）。`gen-misc-vectors.js` 从 keymap.js 导出全部 code 和 nut 名，单测保证一一对应。
 - **跨平台修饰键**：控制端 mac → 被控端 win/linux：`MetaLeft/Right → ControlLeft/Right`；反之 `ControlLeft/Right → MetaLeft/Right`。来源平台：combo 用 `evt.fromPlatform`，其它输入用会话的 peerPlatform。
 - **combo**：最多 8 个键，顺序按下、逆序抬起。**release-all**：逆序抬起所有按着的键，再抬起所有鼠标键；切换显示器前、ctrl 关闭、会话结束时自动执行。
@@ -397,7 +398,7 @@ trait Encoder: Send {
 - 被控端 Rust 接收：
   - 新 `file-start` 到达时中止当前未完成的文件。
   - 分片攒到约 1MB（1MB−16KB）批量写盘；待写入超过 8MB 回 `{t:'file-pause'}`，降到 2MB 以下回 `{t:'file-resume'}`。
-  - 完成回 `{t:'file-done', id, path}`，失败回 `{t:'file-done', id, path:'', error}`，错误文案照搬（「数据长度超出声明大小」「文件不完整」「被控端无法创建文件」「传输中断」）。
+  - 完成回 `{t:'file-done', id, path}`，失败回 `{t:'file-done', id, path:'', error, code, args?}`，错误文案照搬（「数据长度超出声明大小」「文件不完整」「被控端无法创建文件」「传输中断」）。`error` 是中文原句（旧版控制端直接显示），`code` 是稳定英文代码（`file-too-long` / `file-incomplete` / `file-create-failed` / `file-aborted` / `file-overflow` / `file-write-error` / `file-write-failed` / `file-save-failed` / `file-failed`），写盘 / 保存失败的系统错误原文放 `args.detail`。
   - 落盘：下载目录（`dirs::download_dir()`，测试模式 `PPDESK_DOWNLOAD_DIR` 覆盖）；文件名清理逐条移植 filename.js（只取最后一段、控制字符和 `<>:"|?*` 换 `_`、去首尾点和空白、Windows 保留名前加 `_`、空名「未命名文件」、UTF-8 超 200 字节截成前 80 字符加扩展名），用 misc-vectors 校验；`create_new` 独占创建，重名依次试 `base (i)ext`（i=1..999）。
   - 同时最多 8 个打开的文件；size ≤100GiB；单分片 ≤1MB；写入量超过声明大小立即中止并删除；会话结束或 file 通道关闭时删除未完成文件。
 

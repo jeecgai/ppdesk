@@ -39,6 +39,34 @@ pub const ERR_ABORTED: &str = "传输中断";
 pub const ERR_OVERFLOW: &str = "接收方来不及写盘，传输中止";
 pub const ERR_WRITE: &str = "被控端写入文件出错";
 
+/// file-done 失败时的稳定代码（英文版按代码显示）。`error` 仍是中文原句，旧版控制端直接显示。
+/// 返回 (code, args)：没有变量时 args 为 Null；带 detail 的是写盘 / 保存时的系统错误原文
+pub fn error_code(e: &str) -> (&'static str, Value) {
+    match e {
+        ERR_TOO_LONG => ("file-too-long", Value::Null),
+        ERR_INCOMPLETE => ("file-incomplete", Value::Null),
+        ERR_CREATE => ("file-create-failed", Value::Null),
+        ERR_ABORTED => ("file-aborted", Value::Null),
+        ERR_OVERFLOW => ("file-overflow", Value::Null),
+        ERR_WRITE => ("file-write-error", Value::Null),
+        _ => match (e.strip_prefix("写入失败："), e.strip_prefix("保存失败：")) {
+            (Some(d), _) => ("file-write-failed", json!({"detail": d})),
+            (_, Some(d)) => ("file-save-failed", json!({"detail": d})),
+            _ => ("file-failed", json!({"detail": e})),
+        },
+    }
+}
+
+/// 失败的 file-done：`error` 中文原句，另带 code / args
+pub fn file_done_error(id: &str, e: &str) -> Value {
+    let (code, args) = error_code(e);
+    let mut m = json!({"t": "file-done", "id": id, "path": "", "error": e, "code": code});
+    if !args.is_null() {
+        m["args"] = args;
+    }
+    m
+}
+
 /// 接收文件的文件名清理（与 src/main/filename.js sanitizeFileName 相同）：去掉路径、控制字符和 Windows 保留名
 pub fn sanitize_file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or("");
@@ -424,7 +452,7 @@ impl FileRx {
                         if let Some(m) = self.clip_ids.remove(&c.id) {
                             self.clip_done.push((m, Err(e.clone())));
                         }
-                        self.out.push(json!({"t": "file-done", "id": c.id, "path": "", "error": e}));
+                        self.out.push(file_done_error(&c.id, &e));
                     }
                     // 写盘线程按顺序处理，End 的结果里带着创建 / 写入失败
                     None => self.send(WriteOp::End { id: c.id }),
@@ -484,7 +512,7 @@ impl FileRx {
                 }
                 match result {
                     Ok(path) => self.out.push(json!({"t": "file-done", "id": id, "path": path})),
-                    Err(e) => self.out.push(json!({"t": "file-done", "id": id, "path": "", "error": e})),
+                    Err(e) => self.out.push(file_done_error(&id, &e)),
                 }
             }
         }
@@ -507,6 +535,19 @@ impl FileRx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_done_错误_带中文原句和code() {
+        let m = file_done_error("f1", ERR_OVERFLOW);
+        assert_eq!(m["t"], "file-done");
+        assert_eq!(m["error"], ERR_OVERFLOW, "旧版控制端只看 error，必须是中文原句");
+        assert_eq!(m["code"], "file-overflow");
+        assert!(m.get("args").is_none(), "没有变量时不带 args");
+        let w = file_done_error("f2", "写入失败：磁盘已满");
+        assert_eq!(w["code"], "file-write-failed");
+        assert_eq!(w["args"]["detail"], "磁盘已满");
+        assert_eq!(file_done_error("f3", ERR_CREATE)["code"], "file-create-failed");
+    }
     use std::sync::{Arc, Mutex};
 
     #[test]

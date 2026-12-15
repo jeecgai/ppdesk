@@ -4,6 +4,7 @@
 
 use crate::platform;
 use crate::ui::{MAIN, OVERLAY};
+use ppdesk_core::i18n::{pick, tr};
 use ppdesk_core::store::js_len;
 use ppdesk_core::Core;
 use serde_json::{json, Value};
@@ -39,7 +40,7 @@ pub(crate) fn need(w: &WebviewWindow, r: Role) -> R<()> {
     if role(w) == Some(r) {
         Ok(())
     } else {
-        Err("禁止访问".into())
+        Err(pick("禁止访问", "Access denied").into())
     }
 }
 
@@ -100,7 +101,10 @@ async fn app_mac_ssh(w: WebviewWindow, core: State<'_, Core>, action: String) ->
     {
         use ppdesk_core::session::HState;
         if action == "connections" {
-            return tauri::async_runtime::spawn_blocking(crate::mac_ssh::connections).await.map_err(|_| "读取连接方式失败".to_string())?.map(|v| json!(v));
+            return tauri::async_runtime::spawn_blocking(crate::mac_ssh::connections)
+                .await
+                .map_err(|_| pick("读取连接方式失败", "Failed to read the connection methods").to_string())?
+                .map(|v| json!(v));
         }
         if action == "settings" {
             platform::open_url("x-apple.systempreferences:com.apple.Sharing-Settings.extension");
@@ -110,12 +114,14 @@ async fn app_mac_ssh(w: WebviewWindow, core: State<'_, Core>, action: String) ->
         tauri::async_runtime::spawn_blocking(move || {
             let controlled = core.with(|a| a.sm.host_count(&[HState::Active, HState::Confirming]) > 0);
             crate::mac_ssh::run(&action, controlled).map(|state| json!(state))
-        }).await.map_err(|_| "无法查询远程登录状态".to_string())?
+        })
+        .await
+        .map_err(|_| pick("无法查询远程登录状态", "Could not check the Remote Login status").to_string())?
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (core, action);
-        Err("仅适用于 macOS".into())
+        Err(pick("仅适用于 macOS", "Only available on macOS").into())
     }
 }
 
@@ -127,7 +133,10 @@ async fn app_windows_ssh(w: WebviewWindow, core: State<'_, Core>, action: String
         use crate::windows_ssh::native;
         use ppdesk_core::session::HState;
         if action == "connections" {
-            return tauri::async_runtime::spawn_blocking(native::connections).await.map_err(|_| "读取连接方式失败".to_string())?.map(|v| json!(v));
+            return tauri::async_runtime::spawn_blocking(native::connections)
+                .await
+                .map_err(|_| pick("读取连接方式失败", "Failed to read the connection methods").to_string())?
+                .map(|v| json!(v));
         }
         let core = core.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -138,12 +147,14 @@ async fn app_windows_ssh(w: WebviewWindow, core: State<'_, Core>, action: String
                 native::change(&action, controlled)?
             };
             Ok(json!(state))
-        }).await.map_err(|_| "无法执行系统操作".to_string())?
+        })
+        .await
+        .map_err(|_| pick("无法执行系统操作", "Could not perform the system action").to_string())?
     }
     #[cfg(not(windows))]
     {
         let _ = (core, action);
-        Err("仅适用于 Windows".into())
+        Err(pick("仅适用于 Windows", "Only available on Windows").into())
     }
 }
 
@@ -162,7 +173,9 @@ async fn app_ssh_revoke(w: WebviewWindow, core: State<'_, Core>, fingerprint: St
     if removed {
         // 同步到系统授权文件（Windows 管理员账户会弹 UAC）
         let core = core.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::sync(&core, true)).await.map_err(|_| "同步授权失败".to_string())??;
+        tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::sync(&core, true))
+            .await
+            .map_err(|_| pick("同步授权失败", "Failed to sync authorization").to_string())??;
     }
     Ok(removed)
 }
@@ -171,15 +184,19 @@ async fn app_ssh_revoke(w: WebviewWindow, core: State<'_, Core>, fingerprint: St
 #[tauri::command]
 async fn app_ssh_pair_reply(w: WebviewWindow, app: AppHandle, core: State<'_, Core>, conn_id: String, decision: String) -> R {
     need(&w, Role::App)?;
-    let Some(p) = crate::ssh_pair::take_pending(&conn_id) else { return Err("配对请求已失效".into()) };
+    let Some(p) = crate::ssh_pair::take_pending(&conn_id) else {
+        return Err(pick("配对请求已失效", "The pairing request has expired").into());
+    };
     let result = if decision == "temp" || decision == "always" {
         let core = core.inner().clone();
         let always = decision == "always";
         log::info!("[ssh] 允许配对 {conn_id}（设备 {}，{}）", p.peer_id, if always { "一直允许" } else { "24 小时" });
-        tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::authorize(&core, &p, always)).await.map_err(|_| "配对失败".to_string())?
+        tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::authorize(&core, &p, always))
+            .await
+            .map_err(|_| pick("配对失败", "Pairing failed").to_string())?
     } else {
         log::info!("[ssh] 拒绝配对 {conn_id}");
-        json!({"ok": false, "reason": "denied"})
+        json!({"ok": false, "reason": "denied", "code": "ssh-denied"})
     };
     app.state::<crate::host::HostManager>().signal(&conn_id, json!({"kind": "ssh-pair-result", "result": result.clone()}));
     Ok(result)
@@ -190,7 +207,9 @@ async fn app_ssh_pair_reply(w: WebviewWindow, app: AppHandle, core: State<'_, Co
 async fn viewer_ssh_key(w: WebviewWindow, core: State<'_, Core>, peer_id: String) -> R {
     need(&w, Role::Viewer)?;
     let core = core.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::supporter_key(&core, &peer_id)).await.map_err(|_| "生成密钥失败".to_string())?
+    tauri::async_runtime::spawn_blocking(move || crate::ssh_pair::supporter_key(&core, &peer_id))
+        .await
+        .map_err(|_| pick("生成密钥失败", "Failed to generate the key").to_string())?
 }
 
 #[tauri::command]
@@ -238,7 +257,7 @@ fn app_set_fixed_password(w: WebviewWindow, core: State<Core>, v: Option<Value>)
 }
 
 #[tauri::command]
-fn app_set_settings(w: WebviewWindow, core: State<Core>, v: Option<Value>) -> R<()> {
+fn app_set_settings(w: WebviewWindow, app: AppHandle, core: State<Core>, v: Option<Value>) -> R<()> {
     need(&w, Role::App)?;
     let online = core.signal().online();
     let out = core.with(|a| a.set_settings(&arg(v), online))?;
@@ -250,6 +269,10 @@ fn app_set_settings(w: WebviewWindow, core: State<Core>, v: Option<Value>) -> R<
     }
     if let Some(on) = out.launch_at_login {
         crate::autostart::on_setting(on);
+    }
+    if out.language_changed {
+        log::info!("[main] 界面语言切换为 {}", ppdesk_core::i18n::current().code());
+        crate::ui::relocalize(&app);
     }
     core.push_state();
     Ok(())
@@ -308,7 +331,12 @@ fn app_open_external(w: WebviewWindow, v: Option<Value>) -> R<()> {
     let url = v.as_str().filter(|s| js_len(s) <= 2048).ok_or("参数错误")?;
     let lower = url.trim().to_ascii_lowercase();
     if !lower.starts_with("https://") || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(if lower.contains("://") { "只允许打开 https 链接" } else { "链接无效" }.into());
+        return Err(if lower.contains("://") {
+            pick("只允许打开 https 链接", "Only https links can be opened")
+        } else {
+            pick("链接无效", "Invalid link")
+        }
+        .into());
     }
     platform::open_url(url.trim());
     Ok(())
@@ -348,7 +376,10 @@ async fn app_check_update(w: WebviewWindow, app: AppHandle) -> R {
 fn app_skip_update(w: WebviewWindow, core: State<Core>, mgr: State<crate::update::UpdateMgr>, v: Option<Value>) -> R<()> {
     need(&w, Role::App)?;
     let v = arg(v);
-    let ver = v.as_str().filter(|s| s.len() <= 32 && ppdesk_core::update::parse_version(s).is_some()).ok_or("版本号无效")?;
+    let ver = v
+        .as_str()
+        .filter(|s| s.len() <= 32 && ppdesk_core::update::parse_version(s).is_some())
+        .ok_or(pick("版本号无效", "Invalid version number"))?;
     core.with(|a| {
         a.sm.store.data.update_skip_version = ver.to_string();
         a.sm.store.save();
@@ -385,7 +416,7 @@ fn app_quit(w: WebviewWindow, app: AppHandle) -> R<()> {
 #[tauri::command]
 fn viewer_get_session(w: WebviewWindow, core: State<Core>) -> R {
     need(&w, Role::Viewer)?;
-    let mut v = core.with(|a| a.sm.viewer_get_session(w.label())).ok_or_else(|| "会话不存在".to_string())?;
+    let mut v = core.with(|a| a.sm.viewer_get_session(w.label())).ok_or_else(|| pick("会话不存在", "Session not found").to_string())?;
     // 测试开关 PPDESK_RELAY_ONLY：WebView 播放时也只用中转候选（正式包恒为 false）
     if crate::devflags::relay_only() {
         v["iceTransportPolicy"] = serde_json::json!("relay");
@@ -435,9 +466,9 @@ fn viewer_close(w: WebviewWindow, app: AppHandle, core: State<Core>, v: Option<V
         a.sm.controller_by_label(w.label()).map(|c| {
             let id = ppdesk_core::session::fmt_id(&c.peer_id);
             if c.peer_name.is_empty() {
-                format!("设备 {id}")
+                tr("设备 {id}", "Device {id}", &[("id", id.as_str())])
             } else {
-                format!("设备 {id}（{}）", c.peer_name)
+                tr("设备 {id}（{name}）", "Device {id} ({name})", &[("id", id.as_str()), ("name", c.peer_name.as_str())])
             }
         })
     });
@@ -455,10 +486,12 @@ fn viewer_close(w: WebviewWindow, app: AppHandle, core: State<Core>, v: Option<V
 pub fn close_notice(reason: &str, who: &str) -> Option<String> {
     match reason {
         "ended" => None,
-        "user-cancel" => Some(format!("已取消连接{who}")),
-        "user" | "closed" => Some(format!("已断开与{who}的远程控制")),
-        "peer-closed" | "host-closed" | "host-disconnected" => Some(format!("{who}已结束远程控制")),
-        _ => Some(format!("与{who}的远程控制已断开")),
+        "user-cancel" => Some(tr("已取消连接{who}", "Canceled connecting to {who}", &[("who", who)])),
+        "user" | "closed" => Some(tr("已断开与{who}的远程控制", "Disconnected remote control with {who}", &[("who", who)])),
+        "peer-closed" | "host-closed" | "host-disconnected" => {
+            Some(tr("{who}已结束远程控制", "{who} ended remote control", &[("who", who)]))
+        }
+        _ => Some(tr("与{who}的远程控制已断开", "Remote control with {who} has disconnected", &[("who", who)])),
     }
 }
 
@@ -561,7 +594,8 @@ async fn clip_prepare(w: WebviewWindow) -> R {
     let planned = tauri::async_runtime::spawn_blocking(|| {
         let (_, kind) = crate::clip_media::probe();
         let m = crate::clip_media::read_media(kind)?;
-        ppdesk_host::clip::plan_media(m)
+        // 本机页面要的是本机语言的文字，只取 msg
+        ppdesk_host::clip::plan_media(m).map_err(|n| n.msg)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -580,14 +614,17 @@ async fn clip_read_range(w: WebviewWindow, bid: String, index: usize, offset: u6
     need(&w, Role::Viewer)?;
     let item = {
         let g = CLIP_OUT.lock().unwrap_or_else(|p| p.into_inner());
-        let b = g.iter().find(|b| b.bid == bid).ok_or("剪贴板内容已过期，请重新复制")?;
+        let b = g
+            .iter()
+            .find(|b| b.bid == bid)
+            .ok_or(pick("剪贴板内容已过期，请重新复制", "The clipboard content has expired. Copy again."))?;
         b.items.get(index).cloned().ok_or("参数错误")?
     };
     let len = len.min(1024 * 1024);
     let data = tauri::async_runtime::spawn_blocking(move || ppdesk_host::clip::read_range(&item, offset, len))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("读取文件失败：{e}"))?;
+        .map_err(|e| format!("{}{e}", pick("读取文件失败：", "Failed to read the file: ")))?;
     Ok(tauri::ipc::Response::new(data))
 }
 
@@ -608,7 +645,7 @@ async fn clip_put(w: WebviewWindow, core: State<'_, Core>, request: tauri::ipc::
     if !dir.exists() {
         // 新的一批：删掉旧批次（只保留最新一批）
         ppdesk_host::clip::clean_stale(&root, &bid);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("创建暂存目录失败：{e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}{e}", pick("创建暂存目录失败：", "Failed to create the staging folder: ")))?;
     }
     use std::io::{Seek, SeekFrom, Write};
     let mut f = std::fs::OpenOptions::new()
@@ -616,8 +653,10 @@ async fn clip_put(w: WebviewWindow, core: State<'_, Core>, request: tauri::ipc::
         .write(true)
         .truncate(offset == 0)
         .open(dir.join(format!("{index}.bin")))
-        .map_err(|e| format!("写入暂存文件失败：{e}"))?;
-    f.seek(SeekFrom::Start(offset)).and_then(|_| f.write_all(data)).map_err(|e| format!("写入暂存文件失败：{e}"))?;
+        .map_err(|e| format!("{}{e}", pick("写入暂存文件失败：", "Failed to write the staging file: ")))?;
+    f.seek(SeekFrom::Start(offset))
+        .and_then(|_| f.write_all(data))
+        .map_err(|e| format!("{}{e}", pick("写入暂存文件失败：", "Failed to write the staging file: ")))?;
     Ok(())
 }
 
@@ -635,12 +674,13 @@ async fn clip_apply(w: WebviewWindow, core: State<'_, Core>, bid: String, kind: 
         for (i, name) in names.iter().enumerate() {
             let src = dir.join(format!("{i}.bin"));
             if !src.is_file() {
-                return Err("文件不完整".into());
+                return Err(pick("文件不完整", "The file is incomplete").into());
             }
             let safe = ppdesk_host::files::sanitize_file_name(name);
-            let (f, dst) = ppdesk_host::files::create_unique(&dir, &safe).map_err(|e| format!("创建文件失败：{e}"))?;
+            let (f, dst) = ppdesk_host::files::create_unique(&dir, &safe)
+                .map_err(|e| format!("{}{e}", pick("创建文件失败：", "Failed to create the file: ")))?;
             drop(f);
-            std::fs::rename(&src, &dst).map_err(|e| format!("保存文件失败：{e}"))?;
+            std::fs::rename(&src, &dst).map_err(|e| format!("{}{e}", pick("保存文件失败：", "Failed to save the file: ")))?;
             paths.push(dst);
         }
         let m = ppdesk_host::clip::inbox_media(kind, &paths)?;
@@ -667,7 +707,7 @@ fn viewer_local_network_prompt(w: WebviewWindow, app: AppHandle, v: Option<Value
         .title(title)
         .kind(MessageDialogKind::Warning)
         .parent(&w)
-        .buttons(MessageDialogButtons::OkCancelCustom("打开系统设置".into(), "稍后".into()))
+        .buttons(MessageDialogButtons::OkCancelCustom(pick("打开系统设置", "Open System Settings").into(), pick("稍后", "Later").into()))
         .show(|open| {
             if open {
                 log::info!("[viewer] 打开系统设置 › 本地网络");

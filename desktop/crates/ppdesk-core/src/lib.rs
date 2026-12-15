@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod filelog;
+pub mod i18n;
 pub mod runtime;
 pub mod session;
 pub mod store;

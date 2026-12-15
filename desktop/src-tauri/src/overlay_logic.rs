@@ -319,13 +319,13 @@ impl MenuAction {
 pub fn context_menu_items(can_hide: bool, conn_id: Option<&str>, session_count: usize) -> Vec<(MenuAction, &'static str)> {
     let mut items = vec![];
     if can_hide {
-        items.push((MenuAction::Hide, "隐藏提示条（本次远控期间）"));
+        items.push((MenuAction::Hide, ppdesk_core::i18n::pick("隐藏提示条（本次远控期间）", "Hide banner (during this remote session)")));
     }
     if let Some(c) = conn_id.filter(|c| !c.is_empty()) {
-        items.push((MenuAction::Disconnect(c.to_string()), "断开此远程控制"));
+        items.push((MenuAction::Disconnect(c.to_string()), ppdesk_core::i18n::pick("断开此远程控制", "Disconnect this remote control")));
     }
     if session_count > 1 {
-        items.push((MenuAction::Disconnect("all".into()), "全部断开"));
+        items.push((MenuAction::Disconnect("all".into()), ppdesk_core::i18n::pick("全部断开", "Disconnect all")));
     }
     items
 }

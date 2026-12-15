@@ -28,7 +28,7 @@ pub fn check_permissions(fake_screen: bool, fake_input: bool) -> Value {
     {
         let _ = (fake_screen, fake_input);
         // Windows 真抓一帧的自检在 M4 做（DXGI / GDI）；M1 先如实标明
-        json!({"screen": "granted", "accessibility": true, "captureOk": true, "unimplemented": "抓屏自检尚未实现（M4）"})
+        json!({"screen": "granted", "accessibility": true, "captureOk": true, "unimplemented": ppdesk_core::i18n::pick("抓屏自检尚未实现（M4）", "The screen capture self-check is not implemented yet (M4)")})
     }
 }
 

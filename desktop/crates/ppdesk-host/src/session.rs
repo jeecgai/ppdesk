@@ -54,7 +54,7 @@ pub(crate) enum DcEvent {
         baseline: bool,
         seq: u64,
         gen: u64,
-        media: Option<Result<(OutBatch, usize), String>>,
+        media: Option<Result<(OutBatch, usize), clip::Notice>>,
     },
     /// 一批图片 / 文件发完了（失败时带原因）
     ClipSent(Option<String>),
@@ -595,13 +595,13 @@ impl Session {
         if let Some(e) = self.video.error() {
             // 抓屏 / 编码线程出错：只结束本会话（程序和其他会话不受影响）
             log::error!("[host] 视频管线失败 {e}");
-            self.toast("被控端抓屏或编码出错，本次连接已结束，请重新连接").await;
+            self.toast_coded("被控端抓屏或编码出错，本次连接已结束，请重新连接", "capture-encode-failed", Value::Null).await;
             return self.close("host-crashed");
         }
         if let Some(e) = self.video.capture_ended() {
             // 与 host.js watchTrack 相同：采集停止（显示器拔掉、用户在菜单栏停止共享、撤销权限）就结束会话，不留一个定格画面
             log::warn!("[host] 采集已停止 {e}");
-            self.toast("被控端屏幕采集已停止").await;
+            self.toast_coded("被控端屏幕采集已停止", "capture-stopped", Value::Null).await;
             return self.close("capture-ended");
         }
         if self.connect_deadline.is_some_and(|d| now >= d) && !self.connected {
@@ -811,7 +811,7 @@ impl Session {
             self.displays = fresh;
         }
         let Some(target) = self.displays.iter().find(|d| d.id == id).cloned() else {
-            self.toast("找不到该显示器").await;
+            self.toast_coded("找不到该显示器", "display-not-found", Value::Null).await;
             return self.send_displays().await;
         };
         if target.id == self.current.id {
@@ -832,7 +832,7 @@ impl Session {
             }
             Err(e) => {
                 log::warn!("[host] 切换显示器失败 {e}");
-                self.toast(&format!("切换显示器失败：{e}")).await;
+                self.toast_coded(&format!("切换显示器失败：{e}"), "display-switch-failed", json!({"detail": e})).await;
                 // 切换失败：恢复抓原来的显示器
                 let cur = self.current.clone();
                 let p = self.capture_params;
@@ -854,7 +854,16 @@ impl Session {
     }
 
     async fn toast(&self, msg: &str) {
-        self.send_ctrl(&json!({"t": "toast", "msg": msg})).await;
+        self.send_ctrl(&toast_json(msg, None, Value::Null)).await;
+    }
+
+    /// 带 code / args 的提示：旧版控制端只显示 msg（中文原句），英文版按 code 显示
+    async fn toast_coded(&self, msg: &str, code: &str, args: Value) {
+        self.send_ctrl(&toast_json(msg, Some(code), args)).await;
+    }
+
+    async fn toast_notice(&self, n: clip::Notice) {
+        self.toast_coded(&n.msg, n.code, n.args).await;
     }
 
     async fn on_dc_event(&mut self, ev: DcEvent) {
@@ -1120,12 +1129,19 @@ impl Session {
             let text = env.read_clipboard();
             let (seq, kind) = env.clip_probe();
             let media = (want_media && text.is_empty() && kind != ClipKind::None && Some(seq) != last_seq)
-                .then(|| env.read_clip_media(kind).and_then(clip::plan_media));
+                .then(|| env.read_clip_media(kind).map_err(|e| clip::read_failed(kind, e)).and_then(clip::plan_media));
             let _ = tx.send(DcEvent::ClipRead { text, baseline, seq, gen, media });
         });
     }
 
-    async fn on_clip_read(&mut self, text: String, baseline: bool, seq: u64, gen: u64, media: Option<Result<(OutBatch, usize), String>>) {
+    async fn on_clip_read(
+        &mut self,
+        text: String,
+        baseline: bool,
+        seq: u64,
+        gen: u64,
+        media: Option<Result<(OutBatch, usize), clip::Notice>>,
+    ) {
         if baseline {
             if self.clip.last.is_none() {
                 self.clip.last = Some(text);
@@ -1147,10 +1163,15 @@ impl Session {
         }
         match media {
             None => {}
-            Some(Err(msg)) => self.toast(&msg).await,
+            Some(Err(n)) => self.toast_notice(n).await,
             Some(Ok((batch, skipped))) => {
                 if skipped > 0 {
-                    self.toast(&format!("剪贴板里的 {skipped} 个文件夹暂不支持同步，已跳过")).await;
+                    self.toast_coded(
+                        &format!("剪贴板里的 {skipped} 个文件夹暂不支持同步，已跳过"),
+                        "clip-folders-skipped",
+                        json!({"count": skipped}),
+                    )
+                    .await;
                 }
                 self.start_media_send(batch).await;
             }
@@ -1165,7 +1186,8 @@ impl Session {
         }
         if !clip_fits(&text) {
             if self.clip.too_big.as_ref() != Some(&text) {
-                self.toast(&format!("对方剪贴板内容过大（超过 {}），未同步", crate::files::format_bytes(CLIP_MAX as u64))).await;
+                let size = crate::files::format_bytes(CLIP_MAX as u64);
+                self.toast_coded(&format!("对方剪贴板内容过大（超过 {size}），未同步"), "clip-text-too-big", json!({"size": size})).await;
             }
             self.clip.too_big = Some(text);
             return;
@@ -1213,7 +1235,7 @@ impl Session {
         self.clip.out_busy = false;
         if let Some(e) = err {
             log::warn!("[host] 剪贴板图片 / 文件发送失败 {e}");
-            self.toast(&format!("剪贴板内容发送失败：{e}")).await;
+            self.toast_coded(&format!("剪贴板内容发送失败：{e}"), "clip-send-failed", json!({"detail": e})).await;
         }
         if let Some(b) = self.clip.out_next.take() {
             self.start_media_send(b).await;
@@ -1228,7 +1250,7 @@ impl Session {
             Ok(seq) => self.clip.seq = Some(seq),
             Err(e) => {
                 log::warn!("[host] 写入剪贴板失败 {e}");
-                self.toast(&format!("写入剪贴板失败：{e}")).await;
+                self.toast_coded(&format!("写入剪贴板失败：{e}"), "clip-write-failed", json!({"detail": e})).await;
             }
         }
     }
@@ -1251,7 +1273,7 @@ impl Session {
             None => {}
             Some(Err(e)) => {
                 log::warn!("[host] 剪贴板内容接收失败 {e}");
-                self.toast(&format!("对方的剪贴板内容接收失败：{e}")).await;
+                self.toast_coded(&format!("对方的剪贴板内容接收失败：{e}"), "clip-recv-failed", json!({"detail": e})).await;
             }
             Some(Ok(paths)) => {
                 let env = self.env.clone();
@@ -1402,7 +1424,7 @@ impl Session {
             if let InputEvent::Combo { keys } = &evt {
                 if ppdesk_input::is_ctrl_alt_del(keys) {
                     // 与 host.js 相同：被控端是 Windows 时直接拒绝，不交给注入层
-                    self.toast("Windows 系统限制，无法远程发送 Ctrl+Alt+Del").await;
+                    self.toast_coded("Windows 系统限制，无法远程发送 Ctrl+Alt+Del", "ctrl-alt-del-blocked", Value::Null).await;
                     return;
                 }
             }
@@ -1419,6 +1441,19 @@ impl Session {
 
 /// host.js handleInput 的 q 规则：移动经 input（不排序）和 ctrl（补发最后位置）两条通道到达，
 /// 序号比已处理的小就是迟到的旧位置，丢掉；没有 q（旧版控制端）的照常处理
+/// 被控端发给控制端的 toast：`msg` 是中文原句（旧版 / Electron 控制端只认它）；有 code 时同时带上 code，
+/// 有 args（键名与英文模板占位符一致）时带上 args。code 是稳定的英文代码，不依赖本机语言
+pub fn toast_json(msg: &str, code: Option<&str>, args: Value) -> Value {
+    let mut m = json!({"t": "toast", "msg": msg});
+    if let Some(c) = code {
+        m["code"] = json!(c);
+        if !args.is_null() {
+            m["args"] = args;
+        }
+    }
+    m
+}
+
 fn accept_move_seq(seq: &mut f64, msg: &Value) -> bool {
     let Some(q) = msg.get("q").and_then(|q| q.as_f64()).filter(|q| q.is_finite()) else { return true };
     if q < *seq {
@@ -1481,6 +1516,19 @@ fn rand_u32() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toast_带中文原句和code() {
+        let m = toast_json("对方剪贴板内容过大（超过 200 KB），未同步", Some("clip-text-too-big"), json!({"size": "200 KB"}));
+        assert_eq!(m["t"], "toast");
+        assert_eq!(m["msg"], "对方剪贴板内容过大（超过 200 KB），未同步", "旧版控制端只看 msg，必须是中文原句");
+        assert_eq!(m["code"], "clip-text-too-big");
+        assert_eq!(m["args"]["size"], "200 KB");
+        let plain = toast_json("找不到该显示器", None, Value::Null);
+        assert_eq!(plain, json!({"t": "toast", "msg": "找不到该显示器"}), "没有 code 时与旧格式完全一致");
+        let no_args = toast_json("Windows 系统限制，无法远程发送 Ctrl+Alt+Del", Some("ctrl-alt-del-blocked"), Value::Null);
+        assert!(no_args.get("args").is_none(), "没有参数时不带 args");
+    }
 
     #[test]
     fn move_seq_drops_late_moves() {

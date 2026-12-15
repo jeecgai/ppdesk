@@ -158,7 +158,7 @@ async fn presenter_for(app: &AppHandle, label: &str) -> R<Box<dyn ppdesk_viewer:
     let surface = match existing {
         Some(s) => s,
         None => {
-            let w = app.get_webview_window(label).ok_or("控制端窗口不存在")?;
+            let w = app.get_webview_window(label).ok_or(ppdesk_core::i18n::pick("控制端窗口不存在", "The viewer window does not exist"))?;
             let (tx, rx) = tokio::sync::oneshot::channel::<R<VideoSurface>>();
             // 插入画面视图必须在主线程（with_webview 的回调就在主线程执行）
             w.with_webview(move |pw| {
@@ -166,12 +166,12 @@ async fn presenter_for(app: &AppHandle, label: &str) -> R<Box<dyn ppdesk_viewer:
                 let r = unsafe { VideoSurface::attach_below(pw.inner()) };
                 let _ = tx.send(r);
             })
-            .map_err(|e| format!("访问 WebView 失败：{e}"))?;
+            .map_err(|e| format!("{}{e}", ppdesk_core::i18n::pick("访问 WebView 失败：", "Failed to access the WebView: ")))?;
             let s = Arc::new(
                 tokio::time::timeout(std::time::Duration::from_secs(5), rx)
                     .await
-                    .map_err(|_| "插入画面视图超时")?
-                    .map_err(|_| "插入画面视图失败")??,
+                    .map_err(|_| ppdesk_core::i18n::pick("插入画面视图超时", "Timed out inserting the video view"))?
+                    .map_err(|_| ppdesk_core::i18n::pick("插入画面视图失败", "Failed to insert the video view"))??,
             );
             mgr.surfaces.lock().unwrap_or_else(|p| p.into_inner()).insert(label.to_string(), s.clone());
             s
@@ -190,23 +190,31 @@ async fn presenter_for(app: &AppHandle, label: &str) -> R<Box<dyn ppdesk_viewer:
     let surface = match existing {
         Some(s) => s,
         None => {
-            let w = app.get_webview_window(label).ok_or("控制端窗口不存在")?;
-            let hwnd = w.hwnd().map_err(|e| format!("取窗口句柄失败：{e}"))?.0 as isize;
+            let w = app.get_webview_window(label).ok_or(ppdesk_core::i18n::pick("控制端窗口不存在", "The viewer window does not exist"))?;
+            let hwnd =
+                w.hwnd().map_err(|e| format!("{}{e}", ppdesk_core::i18n::pick("取窗口句柄失败：", "Failed to get the window handle: ")))?.0
+                    as isize;
             let webview: &tauri::Webview = w.as_ref();
-            webview.set_background_color(Some(tauri::window::Color(0, 0, 0, 0))).map_err(|e| format!("设置 WebView2 透明背景失败：{e}"))?;
+            webview.set_background_color(Some(tauri::window::Color(0, 0, 0, 0))).map_err(|e| {
+                format!(
+                    "{}{e}",
+                    ppdesk_core::i18n::pick("设置 WebView2 透明背景失败：", "Failed to set the WebView2 transparent background: ")
+                )
+            })?;
             let (tx, rx) = tokio::sync::oneshot::channel::<R<VideoSurface>>();
             // DirectComposition 目标与窗口透明在主线程设置（窗口属于主线程）
             w.run_on_main_thread(move || {
                 // SAFETY: hwnd 是本进程 viewer 窗口的句柄，窗口在主线程上，回调执行时仍存在（窗口销毁前不会处理到这里之后）
-                let r = std::panic::catch_unwind(|| unsafe { VideoSurface::attach(hwnd) }).unwrap_or_else(|_| Err("挂画面层时异常".into()));
+                let r = std::panic::catch_unwind(|| unsafe { VideoSurface::attach(hwnd) })
+                    .unwrap_or_else(|_| Err(ppdesk_core::i18n::pick("挂画面层时异常", "Error while attaching the video layer").into()));
                 let _ = tx.send(r);
             })
-            .map_err(|e| format!("访问主线程失败：{e}"))?;
+            .map_err(|e| format!("{}{e}", ppdesk_core::i18n::pick("访问主线程失败：", "Failed to access the main thread: ")))?;
             let s = Arc::new(
                 tokio::time::timeout(std::time::Duration::from_secs(5), rx)
                     .await
-                    .map_err(|_| "挂画面层超时")?
-                    .map_err(|_| "挂画面层失败")??,
+                    .map_err(|_| ppdesk_core::i18n::pick("挂画面层超时", "Timed out attaching the video layer"))?
+                    .map_err(|_| ppdesk_core::i18n::pick("挂画面层失败", "Failed to attach the video layer"))??,
             );
             mgr.surfaces.lock().unwrap_or_else(|p| p.into_inner()).insert(label.to_string(), s.clone());
             s
@@ -217,12 +225,12 @@ async fn presenter_for(app: &AppHandle, label: &str) -> R<Box<dyn ppdesk_viewer:
 
 #[cfg(not(any(target_os = "macos", windows)))]
 async fn presenter_for(_app: &AppHandle, _label: &str) -> R<Box<dyn ppdesk_viewer::present::Presenter>> {
-    Err("本平台没有原生控制端".into())
+    Err(ppdesk_core::i18n::pick("本平台没有原生控制端", "No native viewer on this platform").into())
 }
 
 fn session(w: &WebviewWindow, mgr: &NativeManager) -> R<Arc<ViewerSession>> {
     need(w, Role::Viewer)?;
-    mgr.get(w.label()).ok_or_else(|| "原生会话不存在".into())
+    mgr.get(w.label()).ok_or_else(|| ppdesk_core::i18n::pick("原生会话不存在", "Native session not found").into())
 }
 
 // ---------------------------------------------------------------- 页面垫片的命令
@@ -236,7 +244,7 @@ pub fn native_attach(w: WebviewWindow, mgr: State<NativeManager>) -> R<Vec<Value
 #[tauri::command]
 pub async fn native_dc_send(w: WebviewWindow, mgr: State<'_, NativeManager>, ch: String, text: String) -> R<usize> {
     if text.len() > ppdesk_rtc::MAX_MESSAGE_SIZE as usize {
-        return Err("消息过大".into());
+        return Err(ppdesk_core::i18n::pick("消息过大", "Message too large").into());
     }
     let s = session(&w, &mgr)?;
     s.send_text(&ch, &text).await
@@ -249,7 +257,7 @@ pub async fn native_dc_send_bin(w: WebviewWindow, mgr: State<'_, NativeManager>,
     let ch = request.headers().get("ppdesk-ch").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("需要二进制请求体".into()) };
     if data.len() > 4 * 1024 * 1024 {
-        return Err("一次发送的数据过大".into());
+        return Err(ppdesk_core::i18n::pick("一次发送的数据过大", "The data sent at once is too large").into());
     }
     s.send_binary(&ch, data).await
 }
@@ -270,7 +278,7 @@ pub async fn native_stats(w: WebviewWindow, mgr: State<'_, NativeManager>) -> R 
 #[tauri::command]
 pub fn native_layout(w: WebviewWindow, mgr: State<NativeManager>, v: Value) -> R<()> {
     let s = session(&w, &mgr)?;
-    let l = Layout::from_json(&v).ok_or("布局参数无效")?;
+    let l = Layout::from_json(&v).ok_or(ppdesk_core::i18n::pick("布局参数无效", "Invalid layout parameters"))?;
     let changed = mgr.dpr.lock().unwrap_or_else(|p| p.into_inner()).insert(w.label().to_string(), l.dpr) != Some(l.dpr);
     // 每次布局变化都让画面视图与页面视口重新对齐（窗口缩放、全屏切换后视口和 WebView 的 frame 都会变）
     #[cfg(target_os = "macos")]

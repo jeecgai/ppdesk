@@ -24,6 +24,13 @@ pub const PRODUCT_NAME: &str = "PPDesk PP远程";
 /// 界面上显示的产品名（用户定：PP远程 中文名为主）：菜单栏、窗口标题、托盘、授权提示里都用它；
 /// 英文名 PPDesk 只作小字副名（侧栏 / 关于）
 pub const DISPLAY_NAME: &str = "PP远程";
+/// 英文界面显示的产品名
+pub const DISPLAY_NAME_EN: &str = "PPDesk";
+
+/// 当前界面语言下显示的产品名（窗口标题、菜单栏、托盘、对话框）
+pub fn display_name() -> &'static str {
+    ppdesk_core::i18n::pick(DISPLAY_NAME, DISPLAY_NAME_EN)
+}
 /// 用过的旧产品名（Windows 安装目录 / 卸载项 / 快捷方式 / 自启项用过它们，升级时清理）：
 /// 0.2.0「PP远程 Rust预览版」、0.2.1–0.2.9「PP远程 Rust」
 #[allow(dead_code)]
@@ -213,6 +220,45 @@ mod tests {
         for n in LEGACY_PRODUCT_NAMES {
             assert!(nsh.contains(n), "hooks.nsh 要处理旧产品名 {n}");
             assert_ne!(n, PRODUCT_NAME);
+        }
+    }
+
+    /// macOS 权限说明的中英文（Resources/<语言>.lproj/InfoPlist.strings）：中文与 Info.plist 默认值一致，英文四条都在
+    #[test]
+    fn info_plist_localized() {
+        let plist = read("Info.plist");
+        let keys = [
+            "NSScreenCaptureUsageDescription",
+            "NSAppleEventsUsageDescription",
+            "NSAccessibilityUsageDescription",
+            "NSLocalNetworkUsageDescription",
+        ];
+        let value = |text: &str, key: &str| -> Option<String> {
+            let prefix = format!("\"{key}\" = \"");
+            let i = text.find(&prefix)? + prefix.len();
+            Some(text[i..i + text[i..].find("\";")?].to_string())
+        };
+        let zh = read("macos/zh-Hans.lproj/InfoPlist.strings");
+        let en = read("macos/en.lproj/InfoPlist.strings");
+        for key in keys {
+            let i = plist.find(key).unwrap_or_else(|| panic!("Info.plist 缺 {key}"));
+            let s = &plist[i..];
+            let default = &s[s.find("<string>").unwrap() + 8..s.find("</string>").unwrap()];
+            assert_eq!(value(&zh, key).as_deref(), Some(default), "zh-Hans 的 {key} 要与 Info.plist 一致");
+            let e = value(&en, key).unwrap_or_else(|| panic!("en 缺 {key}"));
+            assert!(e.starts_with(DISPLAY_NAME_EN) && !e.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "en 的 {key}：{e}");
+        }
+        assert!(
+            plist.contains("<string>zh-Hans</string>") && plist.contains("<string>en</string>"),
+            "Info.plist 要声明 CFBundleLocalizations"
+        );
+        let files = tauri_conf()["bundle"]["macOS"]["files"].as_object().cloned().unwrap_or_default();
+        for lang in ["zh-Hans", "en"] {
+            let src = files
+                .get(&format!("Resources/{lang}.lproj/InfoPlist.strings"))
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| panic!("tauri.conf.json 缺 {lang}"));
+            read(src);
         }
     }
 

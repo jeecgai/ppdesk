@@ -22,13 +22,19 @@ fn service_ports(job: &str, services: &str) -> Result<Vec<u16>, String> {
         .filter(|port| *port != 0)
         .collect();
     if ports.is_empty() {
-        return Err("未识别到系统 SSH 端口，请确认已开启远程登录。".into());
+        return Err(ppdesk_core::i18n::pick(
+            "未识别到系统 SSH 端口，请确认已开启远程登录。",
+            "Could not detect the system SSH port. Make sure Remote Login is turned on.",
+        )
+        .into());
     }
     Ok(ports)
 }
 fn detect(user: &str, interfaces: &str, job: &str, services: &str, sockets: &str) -> Result<Vec<Value>, String> {
     if user.is_empty() || user.starts_with('-') || !user.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
-        return Err("无法生成当前账户的 SSH 命令".into());
+        return Err(
+            ppdesk_core::i18n::pick("无法生成当前账户的 SSH 命令", "Could not build the SSH command for the current account").into()
+        );
     }
     let ports = service_ports(job, services)?;
     let mut addresses = Vec::new();
@@ -93,7 +99,11 @@ pub fn connections() -> Result<Vec<Value>, String> {
     fn read(cmd: &str, args: &[&str]) -> Result<String, String> {
         let result = Command::new(cmd).args(args).output().map_err(|e| e.to_string())?;
         if !result.status.success() {
-            return Err("无法读取本机 SSH 监听状态，请确认已开启远程登录。".into());
+            return Err(ppdesk_core::i18n::pick(
+                "无法读取本机 SSH 监听状态，请确认已开启远程登录。",
+                "Could not read the SSH listening status. Make sure Remote Login is turned on.",
+            )
+            .into());
         }
         Ok(String::from_utf8_lossy(&result.stdout).into_owned())
     }
@@ -145,9 +155,13 @@ pub fn run(action: &str, controlled: bool) -> Result<Option<bool>, String> {
     if action == "status" {
         return Ok(status());
     }
-    let _lock = CHANGE.try_lock().map_err(|_| "正在处理系统请求")?;
+    let _lock = CHANGE.try_lock().map_err(|_| ppdesk_core::i18n::pick("正在处理系统请求", "A system request is already in progress"))?;
     if !permit(action, status(), controlled) {
-        return Err("请结束远程协助后在本机重新检测".into());
+        return Err(ppdesk_core::i18n::pick(
+            "请结束远程协助后在本机重新检测",
+            "End the remote session, then check again on this computer.",
+        )
+        .into());
     }
     // 固定命令，不将网页参数插入脚本。系统授权取消后不再重试。
     let script = if action == "start" {
@@ -157,7 +171,7 @@ pub fn run(action: &str, controlled: bool) -> Result<Option<bool>, String> {
     };
     let result = Command::new("/usr/bin/osascript").args(["-e", script]).output().map_err(|e| e.to_string())?;
     if !result.status.success() && String::from_utf8_lossy(&result.stderr).contains("(-128)") {
-        return Err("已取消管理员授权".into());
+        return Err(ppdesk_core::i18n::pick("已取消管理员授权", "Administrator authorization was canceled").into());
     }
     let expected = Some(action == "start");
     for _ in 0..6 {

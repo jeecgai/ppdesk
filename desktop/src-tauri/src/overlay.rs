@@ -227,7 +227,7 @@ impl OverlayMgr {
         let b = inner.bounds(true);
         *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(inner);
         let builder = WebviewWindowBuilder::new(app, OVERLAY, WebviewUrl::App("overlay/overlay.html".into()))
-            .title(crate::brand::DISPLAY_NAME)
+            .title(crate::brand::display_name())
             .inner_size(b.w / scale, b.h / scale)
             .position(b.x / scale, b.y / scale)
             .decorations(false)
@@ -282,7 +282,7 @@ impl OverlayMgr {
     pub fn hide(&self, app: &AppHandle) {
         if ppdesk_input::since_remote_input().is_some_and(|d| d < HIDE_GUARD) {
             log::info!("[overlay] 远程输入刚发生，不能隐藏提示条");
-            let _ = app.emit_to(OVERLAY, "overlay:notice", json!({"msg": "对方正在操作，只能由本机用户隐藏提示条", "ms": 4000}));
+            let _ = app.emit_to(OVERLAY, "overlay:notice", json!({"msg": ppdesk_core::i18n::pick("对方正在操作，只能由本机用户隐藏提示条", "The other side is operating. Only the local user can hide the banner."), "ms": 4000}));
             return;
         }
         self.with(app, |inner| {

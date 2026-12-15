@@ -80,6 +80,8 @@ pub struct Config {
     pub update_auto_check: bool,
     /// 「跳过此版本」记下的版本号：自动检查不再提示这个版本
     pub update_skip_version: String,
+    /// 界面语言：`""` 跟随系统 / `"zh-CN"` / `"en"`（Rust 版新增，Electron 版没有这个字段，见 i18n.rs）
+    pub language: String,
     pub devices: Vec<Device>,
 }
 
@@ -164,6 +166,7 @@ impl Default for Config {
             default_quality: "balanced".into(),
             update_auto_check: true,
             update_skip_version: String::new(),
+            language: String::new(),
             devices: vec![],
         }
     }
@@ -253,6 +256,9 @@ impl Config {
         {
             d.update_skip_version = v.into();
         }
+        if let Some(v) = s("language").filter(|v| crate::i18n::SETTINGS.contains(v)) {
+            d.language = v.into();
+        }
         if let Some(list) = o.get("devices").and_then(|v| v.as_array()) {
             d.devices = list.iter().filter_map(sanitize_device).take(MAX_DEVICES).collect();
         }
@@ -276,6 +282,7 @@ impl Config {
         m.insert("defaultQuality".into(), json!(self.default_quality));
         m.insert("updateAutoCheck".into(), json!(self.update_auto_check));
         m.insert("updateSkipVersion".into(), json!(self.update_skip_version));
+        m.insert("language".into(), json!(self.language));
         m.insert("devices".into(), Value::Array(self.devices.iter().map(|d| d.to_json()).collect()));
         Value::Object(m)
     }
@@ -654,6 +661,20 @@ mod tests {
         let bad = Config::from_json(&json!({"updateAutoCheck": "no", "updateSkipVersion": "<script>"}));
         assert!(bad.update_auto_check);
         assert_eq!(bad.update_skip_version, "");
+    }
+
+    /// 界面语言：默认跟随系统（""），只认 zh-CN / en，旧配置（没有这个字段）读进来不变
+    #[test]
+    fn language_roundtrip() {
+        assert_eq!(Config::default().language, "");
+        for v in ["zh-CN", "en", ""] {
+            let c = Config::from_json(&json!({ "language": v }));
+            assert_eq!(c.language, v);
+            assert_eq!(Config::from_json(&c.to_json()).language, v);
+        }
+        assert_eq!(Config::from_json(&json!({"language": "fr"})).language, "");
+        assert_eq!(Config::from_json(&json!({"language": 1})).language, "");
+        assert_eq!(Config::from_json(&json!({"deviceName": "x"})).language, "");
     }
 
     #[test]

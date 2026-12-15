@@ -136,17 +136,33 @@ pub mod native {
         }
     }
     pub fn change(action: &str, controlled: bool) -> Result<Status, String> {
-        let _guard = CHANGE.try_lock().map_err(|_| "已有操作正在进行")?;
+        let _guard =
+            CHANGE.try_lock().map_err(|_| ppdesk_core::i18n::pick("已有操作正在进行", "Another operation is already in progress"))?;
         if !allowed(status()?, action, controlled) {
-            return Err("请结束远程控制后在本机刷新状态再操作".into());
+            return Err(ppdesk_core::i18n::pick(
+                "请结束远程控制后在本机刷新状态再操作",
+                "End the remote control, then refresh the status on this computer before trying again.",
+            )
+            .into());
         }
-        let (exe, args) = operation(action).ok_or("操作无效")?;
+        let (exe, args) = operation(action).ok_or(ppdesk_core::i18n::pick("操作无效", "Invalid operation"))?;
         let code = elevated(exe, args)?;
         if code == 3010 {
-            return Err("组件已安装，请重启 Windows 后再检测".into());
+            return Err(ppdesk_core::i18n::pick(
+                "组件已安装，请重启 Windows 后再检测",
+                "The component is installed. Restart Windows, then check again.",
+            )
+            .into());
         }
         if code != 0 {
-            return Err(format!("Windows 操作失败（0x{code:08X}）。请检查系统版本、Windows 更新和管理员权限。"));
+            return Err(format!(
+                "{}{code:08X}{}",
+                ppdesk_core::i18n::pick("Windows 操作失败（0x", "Windows operation failed (0x"),
+                ppdesk_core::i18n::pick(
+                    "）。请检查系统版本、Windows 更新和管理员权限。",
+                    "). Check the Windows version, Windows Update and administrator rights."
+                )
+            ));
         }
         for _ in 0..40 {
             let s = status()?;
@@ -158,15 +174,20 @@ pub mod native {
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        Err("服务尚未达到目标状态，请稍后刷新或检查系统服务设置".into())
+        Err(ppdesk_core::i18n::pick(
+            "服务尚未达到目标状态，请稍后刷新或检查系统服务设置",
+            "The service has not reached the target state. Refresh later or check the system service settings.",
+        )
+        .into())
     }
     /// 「如何连接」：本机网卡地址 × sshd 端口，只列本机确实连得上的组合
     pub fn connections() -> Result<Vec<serde_json::Value>, String> {
         if status()? != Status::Running {
-            return Err("系统 SSH 服务未运行".into());
+            return Err(ppdesk_core::i18n::pick("系统 SSH 服务未运行", "The system SSH service is not running").into());
         }
         let env = |k: &str| std::env::var(k).unwrap_or_default();
-        let login = super::login(&env("USERNAME"), &env("USERDOMAIN"), &env("COMPUTERNAME")).ok_or("无法生成当前账户的 SSH 命令")?;
+        let login = super::login(&env("USERNAME"), &env("USERDOMAIN"), &env("COMPUTERNAME"))
+            .ok_or(ppdesk_core::i18n::pick("无法生成当前账户的 SSH 命令", "Could not build the SSH command for the current account"))?;
         let dir = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".into());
         let ports = super::config_ports(&std::fs::read_to_string(format!(r"{dir}\ssh\sshd_config")).unwrap_or_default());
         let listening = |ip: std::net::IpAddr, port: u16| {
@@ -188,7 +209,13 @@ pub mod native {
         unsafe {
             for _ in 0..3 {
                 buf = vec![0u64; (size as usize).div_ceil(8)];
-                let r = GetAdaptersAddresses(AF_UNSPEC as u32, GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, null(), buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH, &mut size);
+                let r = GetAdaptersAddresses(
+                    AF_UNSPEC as u32,
+                    GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                    null(),
+                    buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                    &mut size,
+                );
                 if r == ERROR_BUFFER_OVERFLOW {
                     continue;
                 }
@@ -239,7 +266,7 @@ pub mod native {
             let mut dir = [0u16; 512];
             let n = GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) as usize;
             if n == 0 || n >= dir.len() {
-                return Err("无法定位系统目录".into());
+                return Err(ppdesk_core::i18n::pick("无法定位系统目录", "Could not locate the system folder").into());
             }
             let file: Vec<_> = dir[..n].iter().copied().chain(format!("\\{exe}\0").encode_utf16()).collect();
             (file, dir[..n].iter().copied().chain([0]).collect::<Vec<u16>>())
@@ -263,19 +290,27 @@ pub mod native {
             if ShellExecuteExW(&mut req) == 0 {
                 let err = GetLastError();
                 return Err(if err == ERROR_CANCELLED {
-                    "已取消管理员授权".into()
+                    (ppdesk_core::i18n::pick("已取消管理员授权", "Administrator authorization was canceled")).into()
                 } else {
                     Error::from_raw_os_error(err as i32).to_string()
                 });
             }
             if req.hProcess.is_null() {
-                return Err("无法跟踪系统操作，请稍后刷新".into());
+                return Err(ppdesk_core::i18n::pick(
+                    "无法跟踪系统操作，请稍后刷新",
+                    "Could not track the system operation. Refresh later.",
+                )
+                .into());
             }
             let mut code = 0;
             let done = WaitForSingleObject(req.hProcess, 900_000) == WAIT_OBJECT_0 && GetExitCodeProcess(req.hProcess, &mut code) != 0;
             CloseHandle(req.hProcess);
             if !done {
-                return Err("无法确认结果，系统任务可能仍在运行，请稍后刷新".into());
+                return Err(ppdesk_core::i18n::pick(
+                    "无法确认结果，系统任务可能仍在运行，请稍后刷新",
+                    "Could not confirm the result. The system task may still be running. Refresh later.",
+                )
+                .into());
             }
             Ok(code)
         }

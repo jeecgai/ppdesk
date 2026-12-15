@@ -75,7 +75,7 @@ pub fn sync(core: &Core, interactive: bool) -> Result<(), String> {
         return Ok(());
     }
     let _ = interactive;
-    let home = dirs::home_dir().ok_or("找不到用户目录")?;
+    let home = dirs::home_dir().ok_or(ppdesk_core::i18n::pick("找不到用户目录", "Cannot find the user folder"))?;
     authkeys::sync_file(&home.join(".ssh").join("authorized_keys"), &lines).map(|_| ())
 }
 
@@ -85,15 +85,16 @@ pub fn authorize(core: &Core, p: &Pending, always: bool) -> Value {
     let expires = if always { 0 } else { now + TEMP_TRUST.as_millis() as u64 };
     let name = if p.name.is_empty() { format!("设备 {}", p.peer_id) } else { format!("{}（{}）", p.name, p.peer_id) };
     let added = TrustStore::open(&trust_path(core)).and_then(|mut s| s.add(&name, &p.key, expires));
+    // reason 发给控制端（旧版也显示它），固定用中文；英文版按 code 显示，detail 是本机的原因
     if let Err(e) = added {
-        return json!({"ok": false, "reason": e});
+        return json!({"ok": false, "reason": "保存配对信息失败", "code": "ssh-trust-failed", "args": {"detail": e}});
     }
     if let Err(e) = sync(core, true) {
         // 授权文件没写成：信任列表里也撤掉，免得显示「已授权」却登录不了
         if let Ok(mut s) = TrustStore::open(&trust_path(core)) {
             let _ = s.remove(&p.key);
         }
-        return json!({"ok": false, "reason": e});
+        return json!({"ok": false, "reason": "写入 SSH 授权文件失败", "code": "ssh-auth-failed", "args": {"detail": e}});
     }
     let (running, rows) = connections();
     json!({"ok": true, "expiresAt": expires, "running": running, "rows": rows})
@@ -125,7 +126,7 @@ fn connections() -> (bool, Vec<Value>) {
 /// 协助方：取（没有就生成）给 `peer_id` 用的密钥，返回公钥和私钥路径
 pub fn supporter_key(core: &Core, peer_id: &str) -> Result<Value, String> {
     if peer_id.is_empty() || peer_id.len() > 16 || !peer_id.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("设备 ID 无效".into());
+        return Err(ppdesk_core::i18n::pick("设备 ID 无效", "Invalid device ID").into());
     }
     let dir = core.user_data().join("ssh/keys");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -151,9 +152,19 @@ pub fn supporter_key(core: &Core, peer_id: &str) -> Result<Value, String> {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
         }
-        let out = cmd.output().map_err(|_| "没有找到系统的 ssh-keygen，请先安装 OpenSSH 客户端".to_string())?;
+        let out = cmd.output().map_err(|_| {
+            ppdesk_core::i18n::pick(
+                "没有找到系统的 ssh-keygen，请先安装 OpenSSH 客户端",
+                "ssh-keygen was not found. Install the OpenSSH client first.",
+            )
+            .to_string()
+        })?;
         if !out.status.success() {
-            return Err(format!("生成密钥失败：{}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!(
+                "{}{}",
+                ppdesk_core::i18n::pick("生成密钥失败：", "Failed to generate the key: "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
         }
     }
     let public = std::fs::read_to_string(&pubf).map_err(|e| e.to_string())?.trim().to_string();
@@ -190,7 +201,11 @@ pub mod windows {
         let _ = std::fs::remove_file(&tmp);
         match code? {
             0 => Ok(()),
-            c => Err(format!("写入 SSH 授权文件失败（{c}）")),
+            c => Err(format!(
+                "{}{c}{}",
+                ppdesk_core::i18n::pick("写入 SSH 授权文件失败（", "Failed to write the SSH authorized_keys file ("),
+                ppdesk_core::i18n::pick("）", ")")
+            )),
         }
     }
 

@@ -33,11 +33,12 @@ fn seq() -> u64 {
 pub fn read_media(kind: ClipKind) -> Result<ClipMedia, String> {
     match kind {
         ClipKind::Image => {
-            let img = with_clipboard(|c| c.get_image()).map_err(|e| format!("读取剪贴板图片失败：{e}"))?;
+            let img = with_clipboard(|c| c.get_image())
+                .map_err(|e| format!("{}{e}", ppdesk_core::i18n::pick("读取剪贴板图片失败：", "Failed to read the clipboard image: ")))?;
             Ok(ClipMedia::Image { width: img.width, height: img.height, rgba: img.bytes.into_owned() })
         }
         ClipKind::Files => Ok(ClipMedia::Files(guarded(platform::read_files).unwrap_or_default())),
-        ClipKind::None => Err("剪贴板里没有图片或文件".into()),
+        ClipKind::None => Err(ppdesk_core::i18n::pick("剪贴板里没有图片或文件", "The clipboard has no image or file").into()),
     }
 }
 
@@ -46,9 +47,11 @@ pub fn write_media(m: ClipMedia) -> Result<u64, String> {
     match m {
         ClipMedia::Image { width, height, rgba } => {
             let data = arboard::ImageData { width, height, bytes: std::borrow::Cow::Owned(rgba) };
-            with_clipboard(|c| c.set_image(data.clone())).map_err(|e| format!("写入剪贴板图片失败：{e}"))?;
+            with_clipboard(|c| c.set_image(data.clone()))
+                .map_err(|e| format!("{}{e}", ppdesk_core::i18n::pick("写入剪贴板图片失败：", "Failed to write the clipboard image: ")))?;
         }
-        ClipMedia::Files(paths) => guarded(|| platform::write_files(&paths)).unwrap_or_else(|| Err("写入剪贴板文件列表失败".into()))?,
+        ClipMedia::Files(paths) => guarded(|| platform::write_files(&paths))
+            .unwrap_or_else(|| Err(ppdesk_core::i18n::pick("写入剪贴板文件列表失败", "Failed to write the clipboard file list").into()))?,
     }
     Ok(seq())
 }
@@ -70,7 +73,9 @@ fn with_clipboard<T>(mut f: impl FnMut(&mut arboard::Clipboard) -> Result<T, arb
 
 /// guarded 接住了 ObjC 异常时，arboard 调用当作这个错误
 pub fn abnormal() -> arboard::Error {
-    arboard::Error::Unknown { description: "系统剪贴板异常".into() }
+    arboard::Error::Unknown {
+        description: ppdesk_core::i18n::pick("系统剪贴板异常", "The system clipboard is in an error state").into()
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -137,7 +142,7 @@ mod platform {
         if pb.writeObjects(&NSArray::from_retained_slice(&urls)) {
             Ok(())
         } else {
-            Err("写入剪贴板文件列表失败".into())
+            Err(ppdesk_core::i18n::pick("写入剪贴板文件列表失败", "Failed to write the clipboard file list").into())
         }
     }
 }
@@ -216,11 +221,12 @@ mod platform {
         let total = header + wide.len() * 2;
         // SAFETY: 分配一块全局内存，按 DROPFILES 布局写入；成功交给剪贴板后归系统所有，失败时自己释放
         unsafe {
-            let h = GlobalAlloc(GHND, total).map_err(|e| format!("分配内存失败：{e}"))?;
+            let h = GlobalAlloc(GHND, total)
+                .map_err(|e| format!("{}{e}", ppdesk_core::i18n::pick("分配内存失败：", "Failed to allocate memory: ")))?;
             let ptr = GlobalLock(h) as *mut u8;
             if ptr.is_null() {
                 let _ = GlobalFree(Some(h));
-                return Err("锁定内存失败".into());
+                return Err(ppdesk_core::i18n::pick("锁定内存失败", "Failed to lock memory").into());
             }
             let df = DROPFILES { pFiles: header as u32, pt: POINT { x: 0, y: 0 }, fNC: BOOL(0), fWide: BOOL(1) };
             std::ptr::write_unaligned(ptr as *mut DROPFILES, df);
@@ -228,14 +234,18 @@ mod platform {
             let _ = GlobalUnlock(h);
             if OpenClipboard(None).is_err() {
                 let _ = GlobalFree(Some(h));
-                return Err("打开剪贴板失败（可能被别的程序占用）".into());
+                return Err(ppdesk_core::i18n::pick(
+                    "打开剪贴板失败（可能被别的程序占用）",
+                    "Failed to open the clipboard (it may be in use by another program)",
+                )
+                .into());
             }
             let _ = EmptyClipboard();
             let ok = SetClipboardData(CF_HDROP.0 as u32, Some(HANDLE(h.0))).is_ok();
             let _ = CloseClipboard();
             if !ok {
                 let _ = GlobalFree(Some(h));
-                return Err("写入剪贴板文件列表失败".into());
+                return Err(ppdesk_core::i18n::pick("写入剪贴板文件列表失败", "Failed to write the clipboard file list").into());
             }
         }
         Ok(())
@@ -263,7 +273,7 @@ mod platform {
     }
 
     pub fn write_files(_: &[PathBuf]) -> Result<(), String> {
-        Err("当前系统不支持剪贴板文件列表".into())
+        Err(ppdesk_core::i18n::pick("当前系统不支持剪贴板文件列表", "This system does not support clipboard file lists").into())
     }
 }
 
