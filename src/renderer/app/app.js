@@ -15,6 +15,7 @@
     chevronRight: S('<path d="M9 6l6 6-6 6"/>'),
     updown: S('<path d="M8 9l4-4 4 4M8 15l4 4 4-4"/>'),
     devices: S('<rect x="2.5" y="4" width="13" height="10" rx="1.8"/><path d="M6 18h6"/><rect x="17" y="8" width="4.5" height="11" rx="1.2"/>'),
+    terminal: S('<rect x="2.5" y="4" width="19" height="16" rx="2.5"/><path d="M6.5 9l3 3-3 3m6 0h5"/>'),
     assist: S('<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8 20h8M12 16.5V20"/><path d="M9.5 10.2l1.8 1.8 3.4-3.6"/>'),
     star: S('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>'),
     starFill: '<svg class="ic" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
@@ -427,6 +428,42 @@
   }
 
   // 壳发来的提示（Rust 版：查看窗口断开后回到主界面时「已断开与设备 … 的远程控制」）
+  // 对方（正在远程控制本机的人）请求 SSH 配对：本机用户决定拒绝 / 24 小时 / 一直允许，60 秒不选算拒绝
+  if (api && typeof api.onSshPair === 'function') {
+    api.onSshPair((m) => {
+      if (!m || !m.connId) return;
+      let left = 60, answered = false, timer = 0;
+      const who = (m.name ? m.name + '（设备 ' + fmtId(m.peerId) + '）' : '设备 ' + fmtId(m.peerId));
+      const body = el('<div><p class="modal-text"></p><p class="modal-text">允许后，对方用这台电脑专用的密钥就能通过 SSH 登录本机当前账户，不需要密码，也不需要 PP远程 验证码。只有这一把钥匙能登录，换电脑或换钥匙都登不上；可以随时在「管理授权」里撤销。</p><p class="form-help"></p><p class="form-help ssh-pair-left"></p></div>');
+      $$('p', body)[0].textContent = who + ' 请求通过 SSH 连接这台电脑，用来帮你安装软件、排查环境问题。';
+      $$('p', body)[2].textContent = '密钥指纹：' + (m.fingerprint || '');
+      const reply = async (decision) => {
+        if (answered) return;
+        answered = true;
+        clearInterval(timer);
+        const r = await safe(api.sshPairReply(m.connId, decision));
+        if (r === FAIL || decision === 'deny') return;
+        if (r && r.ok) {
+          toast(decision === 'always' ? '已允许对方通过 SSH 登录本机' : '已允许对方通过 SSH 登录本机，24 小时后自动失效');
+          if (!r.running) toast('本机 SSH 还没开启，对方暂时连不上，请点「开启 SSH」', 'err');
+          refreshSshRow();
+        } else if (r) {
+          toast('配对没有完成：' + (r.reason || '未知原因'), 'err');
+        }
+      };
+      const dlg = openModal({ title: 'SSH 配对请求', body, onClose: () => reply('deny'), actions: [
+        { text: '拒绝', left: true, onClick: () => reply('deny') },
+        { text: '仅 24 小时', onClick: () => reply('temp') },
+        { text: '一直允许', kind: 'primary', onClick: () => reply('always') },
+      ] });
+      const tick = () => {
+        $('.ssh-pair-left', body).textContent = left + ' 秒后自动拒绝';
+        if (left-- <= 0) dlg.close();
+      };
+      tick();
+      timer = setInterval(tick, 1000);
+    });
+  }
   if (api && typeof api.onToast === 'function') {
     api.onToast((m) => { if (m && m.text) toast(String(m.text).slice(0, 200), m.type === 'error' ? 'err' : 'info'); });
   // 菜单栏「反馈问题…」
@@ -1128,29 +1165,228 @@
     P.open({ app: 'ppdesk', version: (state && state.version) || 'unknown', lang: 'zh', theme: 'auto' });
   }
 
+  // Windows 系统 OpenSSH 与应用内信任表相互独立，不能混用授权状态。
+  const winSshStates = {
+    missing: ['未安装', '安装 OpenSSH', 'install', '通过 Windows 可选功能安装 OpenSSH 服务器。需要管理员确认和 Windows 更新源，系统可能创建入站防火墙规则。安装后请单独启动。'],
+    stopped: ['已停止', '启动 SSH', 'start', '启动后，符合 Windows SSH 登录策略的账户可远程登录，不限于 PP远程 已配对设备。退出 PP远程 不会停止该服务。'],
+    running: ['运行中', '停止 SSH', 'stop', '停止后整台电脑将不再接受新的 SSH 登录，可能影响其他用户。不会撤销已有密钥或更改开机启动设置。'],
+    pending: ['正在切换', '刷新状态', 'status', 'Windows 正在处理服务状态变更，请稍后刷新。'],
+    unknown: ['检测失败', '重新检测', 'status', '无法读取系统服务状态，请检查系统权限。']
+  };
+  let winSshState = 'unknown', winSshBusy = false;
+  function drawWinSsh() {
+    const [label, button, action] = winSshStates[winSshState];
+    // 后台刷新状态（窗口获得焦点时）不显示「处理中…」，避免每次切回窗口都闪一下
+    $('.assist-ssh .ssh-off').textContent = winSshBusy && winSshBusy !== 'status' ? '处理中…' : label;
+    $('#assist-ssh').textContent = button;
+    $('#assist-ssh').disabled = winSshBusy;
+    const running = winSshState === 'running';
+    $('.assist-ssh').classList.toggle('ssh-running', running);
+    $('#ssh-trust').hidden = !running || (winSshBusy && winSshBusy !== 'status');
+    $('#ssh-help').hidden = !running || (winSshBusy && winSshBusy !== 'status');
+    $('#assist-ssh').classList.toggle('btn-primary', !running);
+    $('#assist-ssh').classList.toggle('btn-danger', running);
+    return action;
+  }
+  async function runWinSsh(action) {
+    if (winSshBusy) return;
+    winSshBusy = action;
+    drawWinSsh();
+    try {
+      winSshState = await api.windowsSsh(action);
+      if (action !== 'status') toast('系统 SSH：' + winSshStates[winSshState][0]);
+      if (action !== 'status' && action !== 'stop' && winSshState === 'running') setTimeout(connectionHelp, 0);
+    } catch (e) {
+      // 取消授权、远程控制中被拒、需重启等情况服务状态并没坏：重新读一次真实状态，读不到才算「检测失败」
+      winSshState = 'unknown';
+      if (action !== 'status') {
+        try { winSshState = await api.windowsSsh('status'); } catch (_) { /* 保持 unknown */ }
+      }
+      if (action !== 'status') openModal({ title: '操作未完成', body: '<p class="modal-text">' + esc(e.message || String(e)) + '</p>', actions: [{ text: '关闭' }] });
+    } finally {
+      winSshBusy = false;
+      drawWinSsh();
+    }
+  }
+  function windowsSshDialog() {
+    const [, button, action, message] = winSshStates[winSshState];
+    if (action === 'status') return runWinSsh('status');
+    if (state && (state.activeSessions || []).some(s => s.role === 'host')) {
+      toast('请先结束远程控制，再由本机用户操作', 'err');
+      return;
+    }
+    openModal({ title: button + '？', body: '<p class="modal-text">' + message + '</p>' +
+      '<p class="form-help">此操作针对 Windows 系统服务，不会添加任何支持方密钥。</p>',
+      actions: [{ text: '取消' }, { text: button, kind: action === 'stop' ? 'danger' : 'primary', onClick: close => {
+        close(); runWinSsh(action);
+      } }] });
+  }
+
+  let macSshOn = null, macBusy = false, macQuery = 0;
+  let refreshSshRow = () => {};
+  async function connectionHelp() {
+    if ($('.ssh-lines')) return;
+    const body = el(`<div class="ssh-guide">
+      <p class="modal-text">在另一台电脑的终端或 PowerShell 中运行命令。同一局域网优先使用内网地址。</p>
+      <div class="ssh-lines" aria-live="polite"></div>
+      <p class="modal-text">首次连接请核对主机指纹。使用获准的${api.platform === 'win' ? ' Windows ' : ' Mac '}账户验证，不是 PP远程 验证码。</p>
+      <p>只分享命令，不分享密码。协助结束后，请在本机关闭 SSH。</p></div>`);
+    const lines = $('.ssh-lines', body);
+    const labels = { lan: '局域网', public4: '公网 IPv4', public6: '公网 IPv6' };
+    async function refresh() {
+      lines.textContent = '正在检测本机 IP 和 SSH 监听端口…';
+      const rows = await safe(api.platform === 'win' ? api.windowsSsh('connections') : api.macSsh('connections'));
+      if (rows === FAIL || !rows.length) {
+        lines.textContent = api.platform === 'win' ? '未检测到可用的 SSH 地址和端口，请检查网络、SSH 服务和 Windows 防火墙。' : '未检测到可用的 SSH 地址和端口，请检查网络与远程登录设置。';
+        return false;
+      }
+      lines.replaceChildren();
+      for (const {kind, command} of rows) {
+        const row = el('<div class="ssh-example"><div><small></small><code></code></div><button type="button" class="link-btn">复制命令</button></div>');
+        $('small', row).textContent = labels[kind] + (kind === 'lan' ? '' : ' · 外网可达性未验证');
+        $('code', row).textContent = command;
+        $('button', row).onclick = async () => { if (await safe(api.copyText(command)) !== FAIL) toast('已复制连接命令'); };
+        lines.appendChild(row);
+      }
+      const note = el('<p class="modal-text"></p>');
+      note.textContent = rows.some(r => r.kind === 'public4') ? '公网连接需要网络和防火墙允许。' : '未发现直接绑定的公网 IPv4。若使用路由器端口映射，请以路由器的公网地址和外部端口为准。';
+      lines.appendChild(note);
+      return false;
+    }
+    openModal({ title: api.platform === 'win' ? '连接这台电脑' : '连接这台 Mac', body, actions: [{ text: '重新检测', left: true, onClick: refresh }, { text: '完成' }] });
+    await refresh();
+  }
+  function renderMacSsh() {
+    const help = $('#ssh-help');
+    if (help) help.hidden = macSshOn !== true || macBusy;
+    $('#ssh-trust').hidden = macSshOn !== true || macBusy;
+    $$('.mac-ssh-status').forEach(n => {
+      n.textContent = macBusy ? '处理中…' : macSshOn === null ? '状态未知' : macSshOn ? '已开启' : '未开启';
+    });
+    $$('.mac-ssh-action').forEach(b => {
+      b.disabled = macBusy;
+      b.textContent = macSshOn === null ? '打开共享设置' : macSshOn ? '关闭 SSH' : '开启 SSH';
+      b.classList.toggle('btn-primary', !macSshOn);
+      b.classList.toggle('btn-danger', !!macSshOn);
+    });
+  }
+  async function refreshMacSsh() {
+    if (macBusy) return;
+    const request = ++macQuery;
+    const v = await safe(api.macSsh('status'));
+    if (request !== macQuery) return;
+    const wasOff = macSshOn === false;
+    macSshOn = typeof v === 'boolean' ? v : null;
+    renderMacSsh();
+    if (wasOff && macSshOn) connectionHelp();
+  }
+  function toggleMacSsh() {
+    if (macBusy) return;
+    const settings = () => safe(api.macSsh('settings'));
+    function guide(on) {
+      const action = on === null ? '查看' : on ? '打开' : '关闭';
+      openModal({
+        title: on === null ? '查看 SSH 状态' : on ? '开启 SSH' : '关闭 SSH',
+        body: `<div class="ssh-guide">
+          <ol><li>在「共享」页面向下滚动到「高级」</li>
+          <li>${action}「远程登录」右侧的开关</li></ol>
+          <div class="ssh-example">${ic('terminal')}<strong>远程登录</strong>
+            <span>示意</span><i class="${on === null ? 'unknown' : on ? 'on' : 'off'}" aria-hidden="true"></i>
+          </div>
+          <p>无需操作「远程管理」。返回后会自动更新状态。</p>
+        </div>`,
+        actions: [{ text: '取消' }, { text: '前往共享设置', kind: 'primary', onClick: settings }]
+      });
+    }
+    if (macSshOn === null) return guide(null);
+    const stop = macSshOn;
+    const text = stop ? '关闭 SSH' : '开启 SSH';
+    const message = stop ? '这会关闭整台 Mac 的「远程登录」，可能影响其他用户的 SSH 连接。' :
+      '这会开启 macOS 的「远程登录」。系统允许的账户可通过 SSH 登录，不限于 PP远程 已配对设备。退出 PP远程 后仍然有效。';
+    openModal({ title: text + '？', body: '<p class="modal-text">' + message + '</p>', actions: [{ text: '取消' }, {
+      text, kind: stop ? 'danger' : 'primary', onClick: async close => {
+        close();
+        if (macBusy) return;
+        if (stop !== macSshOn) { toast('SSH 状态已变化，请看当前状态后再操作', 'err'); renderMacSsh(); return; }
+        macQuery++;
+        macBusy = true;
+        renderMacSsh();
+        try {
+          macSshOn = await api.macSsh(stop ? 'stop' : 'start');
+          if (macSshOn) connectionHelp(); else toast('SSH 已关闭');
+        } catch (e) {
+          const msg = e.message || String(e);
+          if (msg === 'mac-ssh-settings-required') guide(!stop);
+          else toast(msg, 'err');
+        } finally { macBusy = false; refreshMacSsh(); }
+      }
+    }] });
+  }
+  function sshDialog() {
+
+    const body = el(`<div class="ssh-panel">
+      <p class="form-help">这里只管理 PP远程 的本机授权记录。撤销记录不会关闭系统 SSH 或移除系统登录权限。</p>
+      <div class="form-row"><div class="form-inline"><b>已授权设备</b><button class="link-btn" type="button" id="ssh-refresh">刷新</button></div>
+      <div id="ssh-list" aria-live="polite"></div></div>
+      <div class="form-row"><label for="ssh-key">核对支持方公钥</label>
+      <div class="form-inline"><input class="input" spellcheck="false" autocomplete="off" id="ssh-key" maxlength="4096" placeholder="粘贴 ssh-ed25519 公钥"><button type="button" class="btn" id="ssh-check">核对指纹</button></div>
+      <div class="form-help" id="ssh-result" aria-live="polite">只在本机计算指纹，不会添加授权。请勿粘贴私钥。</div></div></div>`);
+    const list = $('#ssh-list', body);
+    async function refresh() {
+      list.textContent = '正在读取…';
+      const devices = await safe(api.sshDevices());
+      list.textContent = devices === FAIL ? '无法读取本机授权记录' : devices.length ? '' : '暂无授权设备';
+      if (devices === FAIL) return;
+      devices.forEach(d => {
+        const row = el('<div class="ssh-device"><div class="form-inline"><b></b><button type="button" class="btn btn-danger">撤销</button></div><small></small><code></code></div>');
+        $('b', row).textContent = d.name;
+        $('small', row).textContent = d.expiresAt ? '临时授权 · ' + new Date(d.expiresAt).toLocaleString() + ' 到期' : '一直信任';
+        $('code', row).textContent = d.fingerprint;
+        $('button', row).onclick = () => openModal({ title: '撤销 SSH 授权？', body: '<p class="modal-text">将从本机移除「' + esc(d.name) + '」的授权记录。</p>', actions: [{ text: '取消' }, { text: '撤销', kind: 'danger', onClick: async () => {
+          if (await safe(api.sshRevoke(d.fingerprint)) === FAIL) return false;
+          await refresh();
+        } }] });
+        list.appendChild(row);
+      });
+    }
+    $('#ssh-refresh', body).onclick = refresh;
+    const key = $('#ssh-key', body), result = $('#ssh-result', body);
+    key.oninput = () => { result.textContent = ''; };
+    $('#ssh-check', body).onclick = async () => {
+      const text = key.value.trim();
+      if (!text || text.includes('PRIVATE KEY')) { key.value = ''; result.textContent = '请提供 Ed25519 公钥，不要使用私钥。'; return; }
+      try { const fp = await api.sshFingerprint(text); if (text === key.value.trim()) result.textContent = fp; }
+      catch (e) { if (text === key.value.trim()) result.textContent = '无法识别，请检查 Ed25519 公钥是否完整。'; }
+    };
+    openModal({ title: '管理 SSH 授权', wide: true, body, actions: [{ text: '完成' }] });
+    refresh();
+  }
+
   function settingsDialog() {
     const s = state;
     let quality = s.defaultQuality || 'balanced';
     const body = el('<div>' +
       '<div class="form-row"><label>设备名称</label><input class="input" id="st-name" maxlength="40"><div class="form-help">伙伴连接你时看到的名字</div></div>' +
-      '<div class="form-row"><label>信令服务器地址</label><input class="input" id="st-server" spellcheck="false" placeholder="wss://ppdesk.example.com"><div class="form-help">支持 wss://（TLS 加密，公网服务器推荐，如 wss://ppdesk.example.com）和 ws://（明文，仅建议本机或局域网）。若设置了环境变量 PPDESK_SERVER，则以环境变量为准</div></div>' +
+      '<div class="form-row"><label>信令服务器地址</label><input class="input" id="st-server" spellcheck="false" placeholder="wss://ppdesk.example.com"><div class="form-help"><span id="st-server-note">默认使用官方服务器，也可自行搭建。</span> <button type="button" class="link-btn" id="st-server-guide">如何自己搭建？</button></div></div>' +
       '<div class="form-row"><span class="form-label">默认画质</span><div class="segmented" id="st-quality">' +
       ['smooth', 'balanced', 'hd'].map((q) => '<button type="button" data-q="' + q + '">' + QUALITY_LABEL[q] + '</button>').join('') + '</div></div>' +
       '<div class="form-row form-inline"><div><span class="form-label">开机自动启动</span><div class="form-help" style="margin-top:0">登录系统后在后台运行，随时可被协助</div></div>' +
       '<span class="switch"><input type="checkbox" id="st-login"><span class="slider"></span></span></div>' +
-      '<div class="form-row form-inline"><div><span class="form-label">自动检查更新</span><div class="form-help" style="margin-top:0">启动后和每隔 12 小时看一下官网有没有新版本，有就在主界面提醒（只读取版本号，不上传任何信息）。菜单里的「检查更新」随时可用</div></div>' +
+      '<div class="form-row form-inline"><div><span class="form-label">自动检查更新</span><div class="form-help" style="margin-top:0">启动时及之后每 12 小时检查一次，有新版时提醒你。只读取版本号，不上传任何信息。</div></div>' +
       '<span class="switch"><input type="checkbox" id="st-update"><span class="slider"></span></span></div>' +
       '<div class="form-error" id="st-err"></div>' +
       '<div class="form-row"><span class="form-label">关于</span>' + aboutHtml(false) + '</div>' +
       '</div>');
     $('#st-name', body).value = s.deviceName || '';
     $('#st-server', body).value = s.serverUrl || '';
+    const guideUrl = 'https://prompt2app.cn/apps/ppdesk/#self-host';
+    $('#st-server-guide', body).onclick = () => safe(api.openExternal(guideUrl), '请在浏览器中打开 ' + guideUrl);
+    const serverNote = $('#st-server-note', body);
     if (s.serverUrlLocked) {
       $('#st-server', body).disabled = true;
-      $('#st-server', body).nextElementSibling.textContent = '服务器地址已由环境变量 PPDESK_SERVER 锁定为 ' + s.serverUrl + '，此处无法修改';
-    } else if (s.serverInsecure) {
-      $('#st-server', body).nextElementSibling.textContent = '当前为 ws:// 明文连接（非本机/局域网地址），建议服务器配置 TLS 后改用 wss://';
+      serverNote.textContent = '地址由环境变量 PPDESK_SERVER 指定。';
     }
+    else if (s.serverInsecure) serverNote.textContent = '当前连接未加密，建议改用 wss://。';
     $('#st-login', body).checked = !!s.launchAtLogin;
     $('#st-update', body).checked = s.updateAutoCheck !== false;
     const seg = $('#st-quality', body);
@@ -1190,6 +1426,23 @@
   function bind() {
     fillIcons(document);
     $$('.nav-item').forEach((n) => n.addEventListener('click', () => setPage(n.dataset.page)));
+    const macSsh = api.platform === 'mac' && api.macSsh;
+    if (macSsh || (api.platform === 'win' && api.windowsSsh)) {
+      const row = el(`<div class="assist-ssh">${ic('terminal')}<span>SSH 支持</span>
+        <span class="ssh-off mac-ssh-status">检测中…</span>
+        <button type="button" class="link-btn" id="ssh-help" hidden>如何连接？</button>
+        <button type="button" class="link-btn" id="ssh-trust" aria-haspopup="dialog" hidden>管理授权</button>
+        <button type="button" id="assist-ssh" class="btn btn-primary ${macSsh ? 'mac-ssh-action' : ''}" disabled>开启 SSH</button></div>`);
+      $('#card-self').appendChild(row);
+      $('#ssh-trust', row).onclick = sshDialog;
+      $('#ssh-help', row).onclick = connectionHelp;
+      $('#assist-ssh', row).onclick = macSsh ? toggleMacSsh : windowsSshDialog;
+      const refresh = macSsh ? refreshMacSsh : () => runWinSsh('status');
+      refreshSshRow = refresh;
+      refresh();
+      window.addEventListener('focus', refresh);
+    }
+    $('#card-self .assist-ssh')?.after(el('<div class="hint ssh-purpose">开启后，协助你的人可以通过 AI 工具或命令行连接，帮你快速安装软件、排查环境问题。</div>'));
     $$('[data-toggle-group]').forEach((h) => h.addEventListener('click', () => {
       $('#' + h.dataset.toggleGroup).classList.toggle('collapsed');
     }));
