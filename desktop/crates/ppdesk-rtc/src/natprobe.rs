@@ -185,7 +185,7 @@ fn run(ice: &Value) -> Value {
     for &ip in locals.iter().take(4) {
         let Some(got) = probe_from(ip, &targets) else { continue };
         let n = got.len();
-        if best.as_ref().map_or(true, |b| n > b.1.len()) {
+        if best.as_ref().is_none_or(|b| n > b.1.len()) {
             best = Some((ip, got));
         }
         if n >= 2 {
@@ -203,7 +203,11 @@ pub fn summary(v: &Value) -> String {
     format!(
         "{}；映射 {}；IPv6 {}",
         v["label"].as_str().unwrap_or("未知"),
-        v["mapped"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" / ")).filter(|s| !s.is_empty()).unwrap_or_else(|| "无".into()),
+        v["mapped"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" / "))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "无".into()),
         if v["ipv6"] == true { "有公网地址" } else { "无" }
     )
 }
@@ -271,4 +275,3 @@ mod tests {
         println!("{}", summary(&v));
     }
 }
-

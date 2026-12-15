@@ -55,7 +55,11 @@ impl HostEnv for Env {
         crate::ssh_pair::add_pending(conn_id, peer_id, name, key);
         log::info!("[ssh] 收到配对请求 {conn_id}（设备 {peer_id}，{fingerprint}）");
         crate::ui::show_main(&self.app);
-        let _ = self.app.emit_to(crate::ui::MAIN, "app:ssh-pair", serde_json::json!({"connId": conn_id, "peerId": peer_id, "name": name, "fingerprint": fingerprint}));
+        let _ = self.app.emit_to(
+            crate::ui::MAIN,
+            "app:ssh-pair",
+            serde_json::json!({"connId": conn_id, "peerId": peer_id, "name": name, "fingerprint": fingerprint}),
+        );
         Ok(())
     }
 
@@ -74,7 +78,17 @@ pub struct HostManager {
 }
 
 impl HostManager {
-    pub fn start(&self, app: &tauri::AppHandle, core: &Core, conn_id: String, peer_id: String, peer_platform: String, ice_servers: Value, quality: String) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        &self,
+        app: &tauri::AppHandle,
+        core: &Core,
+        conn_id: String,
+        peer_id: String,
+        peer_platform: String,
+        ice_servers: Value,
+        quality: String,
+    ) {
         let cfg = HostConfig {
             conn_id: conn_id.clone(),
             peer_id,

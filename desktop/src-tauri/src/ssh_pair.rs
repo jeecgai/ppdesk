@@ -141,7 +141,9 @@ pub fn supporter_key(core: &Core, peer_id: &str) -> Result<Value, String> {
         let _ = std::fs::remove_file(&key);
         let _ = std::fs::remove_file(&pubf);
         let keygen = if cfg!(windows) {
-            std::env::var("SystemRoot").map(|r| PathBuf::from(r).join(r"System32\OpenSSH\ssh-keygen.exe")).unwrap_or_else(|_| "ssh-keygen".into())
+            std::env::var("SystemRoot")
+                .map(|r| PathBuf::from(r).join(r"System32\OpenSSH\ssh-keygen.exe"))
+                .unwrap_or_else(|_| "ssh-keygen".into())
         } else {
             PathBuf::from("/usr/bin/ssh-keygen")
         };

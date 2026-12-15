@@ -407,7 +407,10 @@ mod tests {
         let wa2 = Rect { x: 0.0, y: 50.0, w: 3840.0, h: 2110.0 };
         let a2 = default_anchor(wa2, 2.0);
         let b2 = bounds_for(&a2, wa2, MINI_W * 2.0, MINI_H * 2.0, 2.0);
-        assert_eq!((b2.x, b2.y, b2.w, b2.h), (wa2.x + wa2.w / 2.0 - MINI_W, wa2.y + wa2.h - MINI_H * 2.0 - 12.0, MINI_W * 2.0, MINI_H * 2.0));
+        assert_eq!(
+            (b2.x, b2.y, b2.w, b2.h),
+            (wa2.x + wa2.w / 2.0 - MINI_W, wa2.y + wa2.h - MINI_H * 2.0 - 12.0, MINI_W * 2.0, MINI_H * 2.0)
+        );
         // 屏幕上半部分：完整条从小标签上边往下展开（与以前一样）
         let top = Anchor { cx: 960.0, y: 29.0, side: Side::Center };
         assert_eq!(bounds_for(&top, WA, 520.0, FULL_H, 1.0).y, 29.0);

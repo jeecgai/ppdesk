@@ -282,7 +282,9 @@ impl ViewerSession {
         let pc: Arc<dyn PeerConnection> = Arc::new(pc);
         {
             let ice = cfg.ice_servers.clone();
-            tokio::task::spawn_blocking(move || log::info!("[viewer] 本机网络：{}", ppdesk_rtc::natprobe::summary(&ppdesk_rtc::natprobe::probe(&ice))));
+            tokio::task::spawn_blocking(move || {
+                log::info!("[viewer] 本机网络：{}", ppdesk_rtc::natprobe::summary(&ppdesk_rtc::natprobe::probe(&ice)))
+            });
         }
         let negotiate = async {
             pc.set_remote_description(desc).await.map_err(|e| format!("setRemoteDescription 失败：{e}"))?;

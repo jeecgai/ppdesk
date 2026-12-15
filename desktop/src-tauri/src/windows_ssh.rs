@@ -67,7 +67,12 @@ fn login(user: &str, domain: &str, computer: &str) -> Option<String> {
     let name = if !domain.is_empty() && !domain.eq_ignore_ascii_case(computer) { format!("{domain}\\{user}") } else { user.to_string() };
     Some(if name.chars().all(|c| c.is_alphanumeric() || "._-".contains(c)) { name } else { format!("\"{name}\"") })
 }
-fn rows(login: &str, addrs: &[std::net::IpAddr], ports: &[u16], listening: impl Fn(std::net::IpAddr, u16) -> bool) -> Vec<serde_json::Value> {
+fn rows(
+    login: &str,
+    addrs: &[std::net::IpAddr],
+    ports: &[u16],
+    listening: impl Fn(std::net::IpAddr, u16) -> bool,
+) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
     for &ip in addrs {
         let Some(kind) = kind(ip) else { continue };
@@ -227,7 +232,11 @@ pub mod native {
             let mut a = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
             while !a.is_null() {
                 let ad = &*a;
-                if ad.OperStatus == IfOperStatusUp && ad.IfType != IF_TYPE_SOFTWARE_LOOPBACK && ad.IfType != IF_TYPE_TUNNEL && !ad.FirstGatewayAddress.is_null() {
+                if ad.OperStatus == IfOperStatusUp
+                    && ad.IfType != IF_TYPE_SOFTWARE_LOOPBACK
+                    && ad.IfType != IF_TYPE_TUNNEL
+                    && !ad.FirstGatewayAddress.is_null()
+                {
                     let mut u = ad.FirstUnicastAddress;
                     while !u.is_null() {
                         let ua = &*u;
@@ -341,7 +350,8 @@ mod tests {
         assert_eq!(login("John Smith", "PC1", "PC1").as_deref(), Some("\"John Smith\""));
         assert_eq!(login("bob", "CORP", "PC1").as_deref(), Some("\"CORP\\bob\""));
         assert!(login("-oProxy", "", "").is_none() && login("a\"b", "", "").is_none() && login("", "", "").is_none());
-        let ips: Vec<std::net::IpAddr> = ["192.168.1.188", "172.20.0.1", "8.8.4.4", "2408::1", "fe80::1", "127.0.0.1"].iter().map(|s| s.parse().unwrap()).collect();
+        let ips: Vec<std::net::IpAddr> =
+            ["192.168.1.188", "172.20.0.1", "8.8.4.4", "2408::1", "fe80::1", "127.0.0.1"].iter().map(|s| s.parse().unwrap()).collect();
         let r = rows("admin", &ips, &[22, 2222], |ip, port| port == 22 && ip.to_string() != "172.20.0.1");
         let cmds: Vec<&str> = r.iter().map(|v| v["command"].as_str().unwrap()).collect();
         assert_eq!(cmds, ["ssh admin@192.168.1.188", "ssh admin@8.8.4.4", "ssh admin@2408::1"]);

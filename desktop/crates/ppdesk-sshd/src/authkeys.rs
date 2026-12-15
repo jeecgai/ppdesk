@@ -92,7 +92,10 @@ mod tests {
     fn merge_keeps_user_lines_and_replaces_ours() {
         let old = format!("# mine\nssh-rsa AAAAB3 me@laptop\n\n{K1} {MARK}\nssh-ed25519 AAAAother other\n");
         let new = merge(&old, &[format!("{K1} {MARK}"), format!("expiry-time=\"1\" {K1} {MARK}")]);
-        assert_eq!(new, format!("# mine\nssh-rsa AAAAB3 me@laptop\n\nssh-ed25519 AAAAother other\n{K1} {MARK}\nexpiry-time=\"1\" {K1} {MARK}\n"));
+        assert_eq!(
+            new,
+            format!("# mine\nssh-rsa AAAAB3 me@laptop\n\nssh-ed25519 AAAAother other\n{K1} {MARK}\nexpiry-time=\"1\" {K1} {MARK}\n")
+        );
         // 全部撤销后只剩用户原来的内容
         assert_eq!(merge(&new, &[]), "# mine\nssh-rsa AAAAB3 me@laptop\n\nssh-ed25519 AAAAother other\n");
         assert_eq!(merge("", &[]), "");
