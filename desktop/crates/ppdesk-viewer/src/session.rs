@@ -181,6 +181,9 @@ struct Shared {
     conn_id: String,
     /// answer 里协商了 FlexFEC（统计 ppdeskNative.flexfec）
     fec: bool,
+    /// ICE 服务器与是否只走中转：被控端重启 ICE 后再做一次端口预测打洞要用
+    ice_servers: Value,
+    relay_only: bool,
 }
 
 impl Shared {
@@ -327,6 +330,8 @@ impl ViewerSession {
             ssrc: AtomicU32::new(0),
             conn_id: cfg.conn_id.clone(),
             fec: fec_on,
+            ice_servers: cfg.ice_servers.clone(),
+            relay_only: cfg.relay_only,
         });
         env.send_signal(json!({"kind": "answer", "sdp": sdp}));
         log::info!(
@@ -362,7 +367,7 @@ impl ViewerSession {
         self.shared.codec
     }
 
-    /// 对方发来的信令（ice）
+    /// 对方发来的信令（ice；被控端重启 ICE 时还有 offer）
     pub fn signal(&self, data: Value) {
         let _ = self.tx.send(Ev::Signal(data));
     }
@@ -507,6 +512,32 @@ impl RttTrack {
 }
 
 impl Actor {
+    /// 被控端重启 ICE（网络断了重连、从中转切回直连）发来的新 offer：只换 ICE 凭据和候选，
+    /// DTLS / 数据通道 / 视频轨都不变，所以照常回 answer 即可（指纹在 core 已核对过 fmac，这里再核对一遍与 SDP 一致）
+    async fn on_restart_offer(&mut self, data: &Value) {
+        let Some(sdp) = data.get("sdp").and_then(Value::as_str) else { return };
+        let res = async {
+            let desc = RTCSessionDescription::offer(sdp.to_string()).map_err(|e| format!("offer 无效：{e}"))?;
+            ppdesk_rtc::check_fingerprints(&desc)?;
+            self.sh.pc.set_remote_description(desc).await.map_err(|e| format!("setRemoteDescription 失败：{e}"))?;
+            let answer = self.sh.pc.create_answer(None).await.map_err(|e| format!("createAnswer 失败：{e}"))?;
+            self.sh.pc.set_local_description(answer).await.map_err(|e| format!("setLocalDescription 失败：{e}"))?;
+            self.sh.pc.local_description().await.map(|d| d.sdp).ok_or_else(|| "没有本地描述".to_string())
+        }
+        .await;
+        match res {
+            Ok(sdp) => {
+                self.sh.env.send_signal(json!({"kind": "answer", "sdp": sdp}));
+                log::info!("[viewer] 被控端重启 ICE，已回 answer {}", self.sh.conn_id);
+                if !self.sh.relay_only {
+                    spawn_punch(Arc::downgrade(&self.sh), self.sh.ice_servers.clone());
+                }
+            }
+            // 回不了 answer 被控端会一直等，到重连时限后结束会话；这里只记日志
+            Err(e) => log::warn!("[viewer] 处理 ICE 重启的 offer 失败 {}：{e}", self.sh.conn_id),
+        }
+    }
+
     async fn on_event(&mut self, ev: Ev) {
         match ev {
             Ev::State(s) => {
@@ -515,15 +546,17 @@ impl Actor {
             }
             Ev::Ice(s) => self.sh.page("native:ice", json!({"iceConnectionState": s.to_string()})),
             Ev::Candidate(c) => self.sh.env.send_signal(json!({"kind": "ice", "candidate": c})),
-            Ev::Signal(data) => {
-                if data.get("kind").and_then(Value::as_str) == Some("ice") {
+            Ev::Signal(data) => match data.get("kind").and_then(Value::as_str) {
+                Some("ice") => {
                     if let Some(init) = data.get("candidate").and_then(ppdesk_rtc::candidate_init) {
                         if let Err(e) = self.sh.pc.add_ice_candidate(init).await {
                             log::debug!("[viewer] addIceCandidate 失败 {e}");
                         }
                     }
                 }
-            }
+                Some("offer") => self.on_restart_offer(&data).await,
+                _ => {}
+            },
             Ev::Dc(dc) => self.on_dc(dc).await,
             Ev::DcEvent(label, e) => match e {
                 DataChannelEvent::OnMessage(m) => {

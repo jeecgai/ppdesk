@@ -807,6 +807,22 @@ impl SessionManager {
                     self.fx(Effect::NativeOffer { label, conn_id, sdp: sdp_text(Some(&sdp)).to_string(), ice_servers });
                     return;
                 }
+                // 连接中途被控端重启 ICE（网络断了重连、从中转切回直连）会再发 offer：原生控制端在跑就交给它回 answer；
+                // 还在等原生结果时换掉存着的 offer（之前的候选属于旧的 ICE 凭据，一并丢掉）
+                match &mut c.native {
+                    NativeState::Active => {
+                        let label = c.label.clone();
+                        log::info!("[session] 被控端重新协商网络（ICE 重启） {conn_id}");
+                        self.fx(Effect::NativeSignal { label, data: json!({"kind": "offer", "sdp": sdp}) });
+                        return;
+                    }
+                    NativeState::Pending { offer, ice } => {
+                        *offer = sdp;
+                        ice.clear();
+                        return;
+                    }
+                    NativeState::Off => {}
+                }
                 self.deliver_viewer(&conn_id, json!({"kind": "offer", "sdp": sdp}));
             }
             _ => {

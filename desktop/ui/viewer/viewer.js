@@ -16,7 +16,8 @@
   var VERIFY_TIMEOUT = 45000;    // 提交验证码后迟迟没有结果（含对方确认 30s）
   var OFFER_TIMEOUT = 30000;     // 验证通过后迟迟收不到 offer
   var ICE_TIMEOUT = 15000;       // 15s 未建立点对点连接 → 提示 TURN
-  var DISCONNECT_GRACE = 10000;
+  // 连上以后网络中断：被控端会重启 ICE（先试直连、再走中转），这么久还没恢复才结束（与被控端 RECONNECT_WINDOW 一致）
+  var RECONNECT_GRACE = 60000;
   var PING_INTERVAL = 2000;
   // 远端光标：本地鼠标刚动过（这么多毫秒内）时，对方光标的移动是我们自己造成的，不另画
   var CURSOR_OWN_MS = 500;
@@ -457,7 +458,7 @@
 
   async function onOffer(data) {
     if (st.phase === 'ended') return;
-    if (st.pc) { console.warn('[viewer] 重复的 offer，忽略'); return; }
+    if (st.pc) { onRestartOffer(data); return; }
     clearTimer('offer');
     iceDiag.t0 = Date.now();
     var session = await st.sessionPromise;
@@ -467,7 +468,8 @@
     if (st.relayFull) iceServers = R.withoutTurn(iceServers);
     vlog('收到 offer，开始建立连接；ICE 服务器', iceServersText(iceServers)); // i18n-ignore
     var pcCfg = { iceServers: iceServers };
-    if (session && session.iceTransportPolicy === 'relay') pcCfg.iceTransportPolicy = 'relay'; // 测试开关 PPDESK_RELAY_ONLY
+    st.relayOnly = !!(session && session.iceTransportPolicy === 'relay');
+    if (st.relayOnly) pcCfg.iceTransportPolicy = 'relay'; // 测试开关 PPDESK_RELAY_ONLY
     var pc = new RTCPeerConnection(pcCfg);
     st.pc = pc;
     st.iceQueue = R.createIceQueue(pc);
@@ -525,6 +527,27 @@
     }
   }
 
+  /**
+   * 连上以后再来的 offer：被控端网络中断后重启 ICE，或走中转时试着切回直连。
+   * 原生控制端的重启 offer 由 Rust 处理，不会到页面；这里只处理 WebView 里的 RTCPeerConnection
+   */
+  async function onRestartOffer(data) {
+    var pc = st.pc;
+    if (data && data.native) { console.warn('[viewer] 重复的 offer，忽略'); return; }
+    try {
+      await pc.setRemoteDescription(R.toDescription('offer', data.sdp));
+      await st.iceQueue.flush();
+      var answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (st.pc !== pc || st.phase === 'ended') return;
+      ED.sendSignal({ kind: 'answer', sdp: pc.localDescription.sdp });
+      vlog('被控端重启 ICE，已回 answer', since()); // i18n-ignore
+    } catch (e) {
+      // 回不了 answer 被控端会接着重试，到重连时限后结束会话；这里只记日志
+      console.warn('[viewer] 处理 ICE 重启的 offer 失败', e && e.message ? e.message : e);
+    }
+  }
+
   function onRemoteIce(candidate) {
     if (!candidate) return;
     if (!st.iceQueue) { st.earlyIce.push(candidate); return; }
@@ -554,17 +577,17 @@
         st.sampler = R.createStatsSampler(pc, 'inbound', onStats, 1000);
         st.sampler.start();
       }
-    } else if (s === 'disconnected') {
-      if (st.connected) {
-        banner(t('网络不稳定，正在尝试恢复连接…'));
-        document.querySelector('.tb-peer').classList.add('warn');
+    } else if (s === 'disconnected' || s === 'failed') {
+      if (s === 'failed') logIceNow(pc, '连接失败'); // i18n-ignore
+      if (!st.connected) { if (s === 'failed') end('ice-failed'); return; }
+      // 连上过：被控端会重启 ICE 重连（先直连、不行走中转），等它恢复；旧版被控端放弃时会发 bye 结束
+      banner(t('网络中断，正在重新连接…'));
+      document.querySelector('.tb-peer').classList.add('warn');
+      if (!st.timers.disconnect) {
         setTimer('disconnect', function () {
           if (st.pc && st.pc.connectionState !== 'connected') end('network-lost');
-        }, DISCONNECT_GRACE);
+        }, RECONNECT_GRACE);
       }
-    } else if (s === 'failed') {
-      logIceNow(pc, '连接失败'); // i18n-ignore
-      end(st.connected ? 'network-lost' : 'ice-failed');
     }
   }
 
@@ -602,6 +625,8 @@
       }, RES_OLD_MS);
       // 剪贴板图片 / 文件能力（旧版被控端不认识，忽略）；被控端报了 clip-caps 才会发
       sendCtrl({ t: 'clip-caps', img: true, files: true });
+      // 网络中断后能处理被控端的 ICE 重启 offer（旧版被控端不认识，忽略；收不到这条的被控端不会重启 ICE）
+      sendCtrl({ t: 'net-caps', iceRestart: true, relayOnly: !!st.relayOnly });
       sendCtrl({ t: 'clip-sync', on: !!st.clipSync });
       syncClipboardToPeer();
       clearTimer('ping');

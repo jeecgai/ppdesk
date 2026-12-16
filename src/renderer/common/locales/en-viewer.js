@@ -125,7 +125,7 @@
     '验证码错误，请重新输入': 'Wrong code. Please try again.',
     '协商失败：{msg}': 'Negotiation failed: {msg}',
     '已连接，正在接收画面…': 'Connected. Receiving the screen…',
-    '网络不稳定，正在尝试恢复连接…': 'Unstable network. Trying to restore the connection…',
+    '网络中断，正在重新连接…': 'Network interrupted. Reconnecting…',
 
     // ---- 分辨率 ----
     '已切换到 {name}': 'Switched to {name}',
