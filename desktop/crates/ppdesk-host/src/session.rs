@@ -192,6 +192,8 @@ struct Session {
     remote_set: bool,
     ice_queue: Vec<Value>,
     connected: bool,
+    /// 本机 ICE 的 IPv4 UDP 套接字端口（从本机候选里取），端口预测打洞从这个套接字发包
+    ice_port: Option<u16>,
     connect_deadline: Option<Instant>,
     disconnect_deadline: Option<Instant>,
     ctrl_open: bool,
@@ -403,6 +405,7 @@ impl Session {
             remote_set: false,
             ice_queue: vec![],
             connected: false,
+            ice_port: None,
             connect_deadline: Some(Instant::now() + CONNECT_TIMEOUT),
             disconnect_deadline: None,
             ctrl_open: false,
@@ -517,6 +520,25 @@ impl Session {
                 self.close(&r);
             }
             "bye" => self.closing = true,
+            // 控制端在对称型 NAT 后：从 ICE 套接字往它各公网出口的端口附近发包，给本机 NAT 开口子（见 ppdesk_rtc::portpredict）
+            "punch" => {
+                if self.connected {
+                    return;
+                }
+                let round = data.get("round").and_then(|r| r.as_u64()).unwrap_or(0);
+                let targets = ppdesk_rtc::portpredict::parse_targets(data.get("targets").unwrap_or(&Value::Null));
+                let sock = self.ice_port.and_then(ppdesk_rtc::ifbind::udp_socket_by_port);
+                let (Some(sock), false) = (sock, targets.is_empty()) else {
+                    log::info!("[host] 端口预测打洞：第 {round} 轮跳过（ICE 端口 {:?}，目标 {} 个）", self.ice_port, targets.len());
+                    return;
+                };
+                let (below, above) = (ppdesk_rtc::portpredict::BELOW, ppdesk_rtc::portpredict::ABOVE);
+                let n = targets.len() * (below as usize + above as usize + 1);
+                log::info!("[host] 端口预测打洞：第 {round} 轮，向 {} 个出口约 {n} 个端口发包 {}", targets.len(), self.cfg.conn_id);
+                self.teardown.tasks.push(tokio::spawn(async move {
+                    ppdesk_rtc::portpredict::spray(sock, targets, below, above).await;
+                }));
+            }
             _ => {}
         }
     }
@@ -541,7 +563,13 @@ impl Session {
 
     async fn on_pc_event(&mut self, ev: PcEvent) {
         match ev {
-            PcEvent::Candidate(c) => self.env.send_signal(&self.cfg.conn_id, json!({"kind": "ice", "candidate": c})),
+            PcEvent::Candidate(c) => {
+                let line = c.get("candidate").and_then(|v| v.as_str()).unwrap_or("");
+                if self.ice_port.is_none() {
+                    self.ice_port = ipv4_candidate_port(line);
+                }
+                self.env.send_signal(&self.cfg.conn_id, json!({"kind": "ice", "candidate": c}))
+            }
             PcEvent::State(s) => {
                 log::info!("[host] connectionState {s} {}", self.cfg.conn_id);
                 match s {
@@ -1513,9 +1541,31 @@ fn rand_u32() -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
+/// 本机候选里 ICE IPv4 套接字的端口：srflx 取 rport，IPv4 host 候选取端口本身
+fn ipv4_candidate_port(cand: &str) -> Option<u16> {
+    let f: Vec<&str> = cand.split_whitespace().collect();
+    let typ = f.iter().position(|x| *x == "typ").and_then(|i| f.get(i + 1)).copied()?;
+    match typ {
+        "srflx" => f.iter().position(|x| *x == "rport").and_then(|i| f.get(i + 1)).and_then(|p| p.parse().ok()),
+        "host" if f.get(4).is_some_and(|ip| !ip.contains(':') && !ip.ends_with(".local")) => f.get(5).and_then(|p| p.parse().ok()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 候选端口解析() {
+        assert_eq!(ipv4_candidate_port("candidate:1 1 udp 2130706431 192.168.1.5 51234 typ host"), Some(51234));
+        assert_eq!(
+            ipv4_candidate_port("candidate:2 1 udp 1694498815 115.171.169.172 40001 typ srflx raddr 0.0.0.0 rport 51234"),
+            Some(51234)
+        );
+        assert_eq!(ipv4_candidate_port("candidate:3 1 udp 2130706431 240e::1 51234 typ host"), None);
+        assert_eq!(ipv4_candidate_port("candidate:4 1 udp 16777215 1.2.3.4 3478 typ relay raddr 0.0.0.0 rport 9"), None);
+    }
 
     #[test]
     fn toast_带中文原句和code() {

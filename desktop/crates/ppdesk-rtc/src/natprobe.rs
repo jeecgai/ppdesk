@@ -9,17 +9,17 @@ use std::time::{Duration, Instant};
 
 /// 内置的公共 STUN（官方/自建服务器只配一个 STUN 时用来凑出第二个 IP）。后面是备用 IP：
 /// 代理软件 fake-ip 模式会把域名解析成 198.18/15 假地址，绑物理网卡发不过去，这时用备用 IP（2026-12-12 实测都有响应）
-const FALLBACK: [(&str, &str); 4] = [
+pub(crate) const FALLBACK: [(&str, &str); 4] = [
     ("stun.miwifi.com:3478", "111.206.174.3:3478"),
     ("stun.chat.bilibili.com:3478", "106.12.251.193:3478"),
     ("stun.hitv.com:3478", "116.162.157.196:3478"),
     ("stun.cloudflare.com:3478", "162.159.207.0:3478"),
 ];
 const CACHE_TTL: Duration = Duration::from_secs(180);
-const MAGIC: u32 = 0x2112_A442;
+pub(crate) const MAGIC: u32 = 0x2112_A442;
 
 /// 从 iceServers 里取 stun: / turn: 的主机（coturn 同时提供 STUN），再补上内置的
-fn servers(ice: &Value) -> Vec<String> {
+pub(crate) fn servers(ice: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in ice.as_array().into_iter().flatten() {
         let urls: Vec<&str> = match &s["urls"] {
@@ -80,7 +80,7 @@ fn parse_mapped(b: &[u8], tx: &[u8; 12]) -> Option<SocketAddr> {
     plain
 }
 
-fn ask(sock: &UdpSocket, server: SocketAddr) -> Option<SocketAddr> {
+pub(crate) fn ask(sock: &UdpSocket, server: SocketAddr) -> Option<SocketAddr> {
     let tx: [u8; 12] = std::array::from_fn(|i| (rand_u64() >> (i % 8 * 8)) as u8);
     let mut buf = [0u8; 512];
     for _ in 0..3 {
@@ -101,7 +101,7 @@ fn ask(sock: &UdpSocket, server: SocketAddr) -> Option<SocketAddr> {
     None
 }
 
-fn rand_u64() -> u64 {
+pub(crate) fn rand_u64() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     // RandomState 每次都是新的随机种子，够当 STUN 事务号
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -109,12 +109,12 @@ fn rand_u64() -> u64 {
     h.finish()
 }
 
-fn is_proxy(ip: IpAddr) -> bool {
+pub(crate) fn is_proxy(ip: IpAddr) -> bool {
     matches!(ip, IpAddr::V4(v) if v.octets()[0] == 198 && (v.octets()[1] & 0xfe) == 18)
 }
 
 /// 本机网卡地址：可用的 IPv4（跳过回环、链路本地、代理 TUN 的 198.18/15）和是否有公网 IPv6
-fn local_addrs() -> (Vec<IpAddr>, bool) {
+pub(crate) fn local_addrs() -> (Vec<IpAddr>, bool) {
     let list = rtc::shared::ifaces::ifaces().unwrap_or_default();
     let ips: Vec<IpAddr> = list.iter().filter_map(|i| i.addr.map(|a| a.ip())).collect();
     let v4 = ips.iter().copied().filter(|ip| ip.is_ipv4() && crate::ifbind::wants_binding(*ip) && !is_proxy(*ip)).collect();

@@ -265,7 +265,12 @@ impl ViewerSession {
             rb = rb.with_ice_transport_policy(webrtc::peer_connection::RTCIceTransportPolicy::Relay);
         }
         let rcfg = rb.build();
-        let se = SettingEngineBuilder::new().with_sctp_max_message_size(SctpMaxMessageSize::Bounded(ppdesk_rtc::MAX_MESSAGE_SIZE)).build();
+        let se = SettingEngineBuilder::new()
+            .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(ppdesk_rtc::MAX_MESSAGE_SIZE))
+            // 每个候选对多试一会儿（默认 7 次 × 200ms ≈ 1.4 秒就放弃）：端口预测打洞要等被控端先往这边发包，
+            // 被控端 NAT 开口子之前发的检查都会丢
+            .with_ice_connection_attempts(None, Some(40))
+            .build();
         let pc = PeerConnectionBuilder::new()
             .with_configuration(rcfg)
             .with_setting_engine(se)
@@ -330,6 +335,9 @@ impl ViewerSession {
             codec.name(),
             if fec_on { "开" } else { "关" }
         );
+        if !cfg.relay_only {
+            spawn_punch(Arc::downgrade(&shared), cfg.ice_servers.clone());
+        }
         let sh = shared.clone();
         let tx_out = tx.clone();
         let task = tokio::spawn(async move {
@@ -668,6 +676,27 @@ impl Actor {
         }
         log::info!("[viewer] 原生控制端会话已结束 {}", self.sh.conn_id);
     }
+}
+
+/// 端口预测打洞（见 ppdesk_rtc::portpredict）：查本机各公网出口当前的端口，分两轮发给被控端。
+/// 被控端已经直连（IPv6 / 普通打洞成功）时会忽略；会话结束了就不再发
+fn spawn_punch(sh: std::sync::Weak<Shared>, ice: Value) {
+    tokio::spawn(async move {
+        for (round, wait_ms) in [(1u32, 400u64), (2, 1500)] {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            let ice2 = ice.clone();
+            let Ok(exits) = tokio::task::spawn_blocking(move || ppdesk_rtc::portpredict::probe_exits(&ice2)).await else { return };
+            let Some(sh) = sh.upgrade().filter(|s| !s.closed.load(Ordering::SeqCst)) else { return };
+            if exits.is_empty() {
+                log::info!("[viewer] 端口预测：第 {round} 轮没有查到公网出口，跳过");
+                continue;
+            }
+            let list: Vec<String> = exits.iter().map(|a| a.to_string()).collect();
+            log::info!("[viewer] 端口预测：第 {round} 轮，出口 {}", list.join(" / "));
+            let targets: Vec<Value> = exits.iter().map(|a| json!({"ip": a.ip().to_string(), "port": a.port()})).collect();
+            sh.env.send_signal(json!({"kind": "punch", "targets": targets, "round": round}));
+        }
+    });
 }
 
 fn now_ms() -> u64 {

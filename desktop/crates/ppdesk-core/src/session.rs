@@ -33,7 +33,8 @@ pub const MAX_QUEUE: usize = 500;
 pub const MAX_SIGNAL_BYTES: usize = 60 * 1024;
 
 const RESERVED_KINDS: [&str; 3] = ["challenge", "auth", "auth-result"];
-pub const VIEWER_KINDS: [&str; 3] = ["answer", "ice", "hangup"];
+/// punch：端口预测打洞的目标（控制端公网出口），见 ppdesk-rtc 的 portpredict
+pub const VIEWER_KINDS: [&str; 4] = ["answer", "ice", "hangup", "punch"];
 pub const HOST_KINDS: [&str; 3] = ["offer", "ice", "hangup"];
 /// 原生控制端出错结束时交给页面的原因（页面没有对应的代码，按「原因：…」原样显示）
 pub fn native_failed_reason() -> &'static str {
