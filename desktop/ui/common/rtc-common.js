@@ -7,7 +7,7 @@
 
   // 界面文案翻译（见 common/i18n.js）。host.html 与 Electron 版没有语言信息时 i18n.js 一律返回中文原文；
   // 没加载 i18n.js 时（万一）退回到直接做占位符替换。
-  var I = window.I18N;
+  var I = typeof window !== 'undefined' ? window.I18N : null;
   var t = I ? I.t : function (s, p) {
     return p ? s.replace(/\{(\w+)\}/g, function (m, k) { return p[k] != null ? String(p[k]) : m; }) : s;
   };
