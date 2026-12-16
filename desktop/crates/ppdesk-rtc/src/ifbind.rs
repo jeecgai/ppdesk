@@ -30,6 +30,23 @@ pub fn runtime() -> Arc<dyn Runtime> {
     RT.get_or_init(|| Arc::new(IfBoundRuntime { inner: TokioRuntime })).clone()
 }
 
+/// 已包装的 IPv4 UDP 套接字（按本地端口登记，弱引用，PeerConnection 关掉后自然失效）。
+/// 端口预测打洞要从 ICE 自己的套接字往外发包（见 [`crate::portpredict`]），只能在这里拿到它。
+type UdpEntry = (u16, std::sync::Weak<dyn AsyncUdpSocket>);
+static UDP_SOCKETS: std::sync::Mutex<Vec<UdpEntry>> = std::sync::Mutex::new(Vec::new());
+
+fn register_udp(port: u16, sock: &Arc<dyn AsyncUdpSocket>) {
+    let mut v = UDP_SOCKETS.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|(_, w)| w.strong_count() > 0);
+    v.push((port, Arc::downgrade(sock)));
+}
+
+/// 按本地端口找 ICE 用的 IPv4 UDP 套接字（找不到或已关闭返回 None）
+pub fn udp_socket_by_port(port: u16) -> Option<Arc<dyn AsyncUdpSocket>> {
+    let v = UDP_SOCKETS.lock().unwrap_or_else(|e| e.into_inner());
+    v.iter().rev().filter(|(p, _)| *p == port).find_map(|(_, w)| w.upgrade())
+}
+
 struct IfBoundRuntime {
     inner: TokioRuntime,
 }
@@ -77,7 +94,12 @@ impl Runtime for IfBoundRuntime {
             log::warn!("[rtc] UDP {:?} 关闭连接重置报告失败：{e}", socket.local_addr().ok());
         }
         pin_to_interface(&socket);
-        self.inner.wrap_udp_socket(socket)
+        let local = socket.local_addr().ok();
+        let wrapped = self.inner.wrap_udp_socket(socket)?;
+        if let Some(a) = local.filter(SocketAddr::is_ipv4) {
+            register_udp(a.port(), &wrapped);
+        }
+        Ok(wrapped)
     }
 
     fn wrap_tcp_listener(&self, listener: std::net::TcpListener) -> io::Result<Arc<dyn AsyncTcpListener>> {
