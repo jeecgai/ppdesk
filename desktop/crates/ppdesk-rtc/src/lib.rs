@@ -6,6 +6,7 @@
 pub mod ifbind;
 pub mod natprobe;
 pub mod portpredict;
+pub mod upnp;
 use serde_json::{json, Value};
 use webrtc::peer_connection::{RTCIceCandidateInit, RTCIceServer, RTCPeerConnectionIceEvent, RTCSessionDescription};
 
