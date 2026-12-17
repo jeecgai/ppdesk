@@ -181,6 +181,9 @@ struct Shared {
     conn_id: String,
     /// answer 里协商了 FlexFEC（统计 ppdeskNative.flexfec）
     fec: bool,
+    /// ICE 服务器与是否只走中转：被控端重启 ICE 后再做一次端口预测打洞要用
+    ice_servers: Value,
+    relay_only: bool,
 }
 
 impl Shared {
@@ -327,6 +330,8 @@ impl ViewerSession {
             ssrc: AtomicU32::new(0),
             conn_id: cfg.conn_id.clone(),
             fec: fec_on,
+            ice_servers: cfg.ice_servers.clone(),
+            relay_only: cfg.relay_only,
         });
         env.send_signal(json!({"kind": "answer", "sdp": sdp}));
         log::info!(
@@ -341,7 +346,7 @@ impl ViewerSession {
         let sh = shared.clone();
         let tx_out = tx.clone();
         let task = tokio::spawn(async move {
-            let mut actor = Actor { sh, tx: tx.clone(), track: None, tasks: vec![], rtt: RttTrack::default() };
+            let mut actor = Actor { sh, tx: tx.clone(), track: None, tasks: vec![], rtt: RttTrack::default(), local_ips: ppdesk_rtc::ifbind::local_ips() };
             let mut tick = tokio::time::interval(Duration::from_secs(1));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
@@ -362,7 +367,7 @@ impl ViewerSession {
         self.shared.codec
     }
 
-    /// 对方发来的信令（ice）
+    /// 对方发来的信令（ice；被控端重启 ICE 时还有 offer）
     pub fn signal(&self, data: Value) {
         let _ = self.tx.send(Ev::Signal(data));
     }
@@ -463,6 +468,8 @@ struct Actor {
     track: Option<Arc<dyn TrackRemote>>,
     tasks: Vec<JoinHandle<()>>,
     rtt: RttTrack,
+    /// 本机可用地址（每秒查一次网卡）：变了说明换了网络（换 Wi-Fi、手机热点），旧套接字已失效，要请被控端马上重新协商
+    local_ips: Option<Vec<std::net::IpAddr>>,
 }
 
 /// RTT 来源（SPEC-RS §18.6）：ICE 候选对的 currentRoundTripTime（webrtc-rs 目前常报 0）与页面 ctrl ping/pong 的往返时间，
@@ -507,6 +514,35 @@ impl RttTrack {
 }
 
 impl Actor {
+    /// 被控端重启 ICE（网络断了重连、从中转切回直连）发来的新 offer：只换 ICE 凭据和候选，
+    /// DTLS / 数据通道 / 视频轨都不变，所以照常回 answer 即可（指纹在 core 已核对过 fmac，这里再核对一遍与 SDP 一致）
+    async fn on_restart_offer(&mut self, data: &Value) {
+        let Some(sdp) = data.get("sdp").and_then(Value::as_str) else { return };
+        // 被控端判断是否要重新绑定套接字（网络中断 / 控制端换了网络），探测直连的重启不动正在用的通路
+        let rebind = data.get("rebind").and_then(Value::as_bool).unwrap_or(false);
+        self.sh.pc.set_rebind_on_ice_restart(rebind).await;
+        let res = async {
+            let desc = RTCSessionDescription::offer(sdp.to_string()).map_err(|e| format!("offer 无效：{e}"))?;
+            ppdesk_rtc::check_fingerprints(&desc)?;
+            self.sh.pc.set_remote_description(desc).await.map_err(|e| format!("setRemoteDescription 失败：{e}"))?;
+            let answer = self.sh.pc.create_answer(None).await.map_err(|e| format!("createAnswer 失败：{e}"))?;
+            self.sh.pc.set_local_description(answer).await.map_err(|e| format!("setLocalDescription 失败：{e}"))?;
+            self.sh.pc.local_description().await.map(|d| d.sdp).ok_or_else(|| "没有本地描述".to_string())
+        }
+        .await;
+        match res {
+            Ok(sdp) => {
+                self.sh.env.send_signal(json!({"kind": "answer", "sdp": sdp}));
+                log::info!("[viewer] 被控端重启 ICE，已回 answer {}", self.sh.conn_id);
+                if !self.sh.relay_only {
+                    spawn_punch(Arc::downgrade(&self.sh), self.sh.ice_servers.clone());
+                }
+            }
+            // 回不了 answer 被控端会一直等，到重连时限后结束会话；这里只记日志
+            Err(e) => log::warn!("[viewer] 处理 ICE 重启的 offer 失败 {}：{e}", self.sh.conn_id),
+        }
+    }
+
     async fn on_event(&mut self, ev: Ev) {
         match ev {
             Ev::State(s) => {
@@ -515,15 +551,17 @@ impl Actor {
             }
             Ev::Ice(s) => self.sh.page("native:ice", json!({"iceConnectionState": s.to_string()})),
             Ev::Candidate(c) => self.sh.env.send_signal(json!({"kind": "ice", "candidate": c})),
-            Ev::Signal(data) => {
-                if data.get("kind").and_then(Value::as_str) == Some("ice") {
+            Ev::Signal(data) => match data.get("kind").and_then(Value::as_str) {
+                Some("ice") => {
                     if let Some(init) = data.get("candidate").and_then(ppdesk_rtc::candidate_init) {
                         if let Err(e) = self.sh.pc.add_ice_candidate(init).await {
                             log::debug!("[viewer] addIceCandidate 失败 {e}");
                         }
                     }
                 }
-            }
+                Some("offer") => self.on_restart_offer(&data).await,
+                _ => {}
+            },
             Ev::Dc(dc) => self.on_dc(dc).await,
             Ev::DcEvent(label, e) => match e {
                 DataChannelEvent::OnMessage(m) => {
@@ -632,6 +670,7 @@ impl Actor {
     }
 
     async fn on_tick(&mut self) {
+        self.check_local_net();
         let report = self.sh.pc.get_stats(Instant::now(), StatsSelector::None).await;
         let mut selected = String::new();
         for e in report.iter() {
@@ -648,6 +687,20 @@ impl Actor {
             }
         }
         self.apply_rtt();
+    }
+
+    /// 本机地址变了：请被控端立即重启 ICE 并重新绑定套接字（被控端始终是 offer 方），页面显示「本机网络已切换」
+    fn check_local_net(&mut self) {
+        let Some(now) = ppdesk_rtc::ifbind::local_ips() else { return };
+        let Some(prev) = self.local_ips.replace(now.clone()) else { return };
+        if prev == now {
+            return;
+        }
+        let fmt = |v: &[std::net::IpAddr]| v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        log::info!("[viewer] 本机网络变化：[{}] → [{}]，请被控端重新协商 {}", fmt(&prev), fmt(&now), self.sh.conn_id);
+        // 地址只少不多（网线拔了、Wi-Fi 断了还没连上新的）时也发：被控端会等新 answer，新地址出现时会再发一次
+        self.sh.env.send_signal(json!({"kind": "renegotiate", "reason": "local-network-changed"}));
+        self.sh.page("native:net-changed", json!({"online": !now.is_empty()}));
     }
 
     fn apply_rtt(&mut self) {
