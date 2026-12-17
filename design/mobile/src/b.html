@@ -1,0 +1,118 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="common.css"><style>
+body{background:#1a1c22;color:#f2f2f2}
+.head .tag{background:#FFC400;color:#111;font-weight:700}.head p{color:#a9acb5}
+.phone{background:#000;box-shadow:0 30px 60px rgba(0,0,0,.5),inset 0 0 0 2px #3a3d45}
+.land{background:#000;box-shadow:0 30px 60px rgba(0,0,0,.5),inset 0 0 0 2px #3a3d45}
+.scr{background:#0e1015;color:#f2f2f2}
+.cap small{opacity:.6}
+.top{display:flex;align-items:center;justify-content:space-between;padding:4px 22px 0}
+.logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(#2A2D37,#101217);display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFC400;font-size:18px;box-shadow:inset 0 0 0 1px #333}
+.pill{font-size:12px;padding:5px 10px;border-radius:99px;background:#1b1e26;color:#8be28b}
+.disp{text-align:center;margin:34px 0 6px}
+.disp .l{font-size:13px;color:#7d818c;letter-spacing:1px}
+.disp .v{font-size:44px;font-weight:300;letter-spacing:6px;margin-top:10px;font-variant-numeric:tabular-nums}
+.disp .v u{text-decoration:none;color:#FFC400;animation:none}
+.sugg{margin:10px auto 0;width:max-content;font-size:13px;color:#c9ccd3;background:#1b1e26;padding:7px 14px;border-radius:99px}
+.pad{display:grid;grid-template-columns:repeat(3,78px);gap:18px 30px;justify-content:center;margin-top:30px}
+.pad b{width:78px;height:78px;border-radius:50%;background:#1d2029;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:32px;font-weight:400}
+.pad b small{font-size:9px;letter-spacing:2px;color:#7d818c;margin-top:-2px}
+.pad b.e{background:none;font-size:22px;color:#9a9da6}
+.call{width:78px;height:78px;border-radius:50%;background:#FFC400;color:#111;display:flex;align-items:center;justify-content:center;font-size:30px;margin:20px auto 0;box-shadow:0 8px 24px rgba(255,196,0,.35)}
+.tb{margin-top:auto;height:82px;display:flex;padding-top:10px;border-top:1px solid #1d2029;background:#0b0d11}
+.tb div{flex:1;text-align:center;font-size:11px;color:#6b6f7a}.tb div b{display:block;font-size:21px;font-weight:400;margin-bottom:2px}.tb .a{color:#FFC400}
+.h2{font-size:28px;font-weight:700;padding:6px 22px 14px}
+.dc{margin:0 16px 12px;border-radius:18px;background:#161921;padding:14px;display:flex;gap:12px;align-items:center;border:1px solid #1f232d}
+.thumb{width:92px;height:58px;border-radius:9px;overflow:hidden;position:relative;flex:none}
+.thumb .desk{transform:scale(.16);transform-origin:0 0;width:575px;height:362px}
+.dc .n{flex:1}.dc .n b{display:block;font-size:15.5px;font-weight:600}.dc .n span{font-size:12px;color:#7d818c}
+.dot{width:7px;height:7px;border-radius:50%;background:#3ddc84;display:inline-block;margin-right:5px}
+.dot.o{background:#555}
+.ring{width:150px;height:150px;border-radius:50%;margin:40px auto 0;position:relative;display:flex;align-items:center;justify-content:center}
+.ring:before{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid #1f232d;border-top-color:#FFC400;border-right-color:#FFC400}
+.steps{margin:30px 26px 0;font-size:14px}
+.steps div{display:flex;gap:12px;align-items:center;padding:9px 0;color:#c9ccd3}
+.steps i{font-style:normal;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;background:#1f3a24;color:#3ddc84}
+.steps .cur i{background:#FFC400;color:#111}.steps .w{color:#555}.steps .w i{background:#1d2029;color:#555}
+.cells{display:flex;gap:8px;justify-content:center;margin-top:20px}
+.cells i{width:36px;height:46px;border-radius:10px;border:1.5px solid #2a2e39;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:22px;font-weight:600}
+.cells i.c{border-color:#FFC400}
+.ghost{height:48px;border-radius:14px;border:1px solid #2a2e39;margin:24px 26px 0;display:flex;align-items:center;justify-content:center;color:#c9ccd3;font-size:15px}
+.grp{margin:0 16px 14px;border-radius:16px;background:#161921;padding:2px 16px;border:1px solid #1f232d}
+.li{display:flex;justify-content:space-between;align-items:center;padding:14px 0;font-size:15px;border-bottom:1px solid #1f232d}.li:last-child{border:none}.li span{color:#7d818c;font-size:14px}
+.sw{width:48px;height:29px;border-radius:15px;background:#FFC400;position:relative}.sw:after{content:"";position:absolute;right:2px;top:2px;width:25px;height:25px;border-radius:50%;background:#111}
+.sw.f{background:#2a2e39}.sw.f:after{left:2px;right:auto;background:#777}
+.hostcard{margin:0 16px 14px;border-radius:20px;padding:18px;background:linear-gradient(135deg,#2a2410,#16130a);border:1px solid #4a3d10}
+.hostcard .k{font-size:12px;color:#b8a560}.hostcard .v{font-size:26px;font-weight:600;letter-spacing:3px;margin:4px 0 10px;font-variant-numeric:tabular-nums}
+/* 横屏 */
+.bar{position:absolute;left:0;right:0;bottom:0;z-index:9;background:rgba(14,16,21,.92);backdrop-filter:blur(14px);border-top:1px solid #23262f}
+.bar .r1{display:flex;align-items:center;gap:6px;padding:8px 50px 8px}
+.bar .r1 b{height:32px;padding:0 12px;border-radius:9px;background:#1d2029;font-size:12.5px;font-weight:500;display:flex;align-items:center;gap:5px;color:#ddd}
+.bar .r1 b.y{background:#FFC400;color:#111}
+.bar .r1 b.red{background:#3a1416;color:#ff6b6b}
+.bar .r1 .st{margin-left:auto;font-size:11.5px;color:#7d818c;display:flex;gap:10px}
+.keys{display:flex;flex-direction:column;gap:5px;padding:0 50px 16px}
+.keys .r{display:flex;gap:5px}
+.keys b{flex:1;height:30px;border-radius:7px;background:#262a34;color:#eee;font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center}
+.keys b.y{background:#FFC400;color:#111}
+.tpad{position:absolute;right:52px;top:30px;width:240px;height:150px;border-radius:16px;background:rgba(14,16,21,.55);border:1px dashed rgba(255,255,255,.35);z-index:9;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.7);font-size:12px;backdrop-filter:blur(4px)}
+.mag{position:absolute;width:120px;height:120px;border-radius:50%;border:3px solid #FFC400;overflow:hidden;z-index:9;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.mag .desk{transform:scale(2.6);transform-origin:47% 46%}
+.mini{position:absolute;top:14px;left:50px;z-index:9;display:flex;gap:6px}
+.mini b{height:30px;padding:0 11px;border-radius:99px;background:rgba(14,16,21,.75);font-size:12px;font-weight:500;display:flex;align-items:center;color:#ddd;backdrop-filter:blur(8px)}
+.mini b.y{color:#FFC400}
+</style></head><body>
+<div class="head"><h1>方案 B · 暗色专业</h1><span class="tag">深色 + Logo 金黄</span>
+<p>首页做成<b>拨号盘</b>：打开就能敲 ID，像打电话一样「拨」到对方电脑。远控时底部常驻<b>工具条 + 扩展键盘行</b>（Esc/Tab/Ctrl/Alt/⌘/方向键/F 键），适合运维、写代码这类重度键盘场景。</p></div>
+<div class="row">
+<div><div class="phone dark"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="top"><div class="logo">P</div><span class="pill">● 已连服务器</span><span style="font-size:20px;color:#9a9da6">⌗</span></div>
+<div class="disp"><div class="l">输入伙伴设备 ID</div><div class="v">382 615 9<u>|</u></div></div>
+<div class="sugg"> 办公室 MacBook Pro · 382 615 904</div>
+<div class="pad"><b>1</b><b>2<small>ABC</small></b><b>3<small>DEF</small></b><b>4<small>GHI</small></b><b>5<small>JKL</small></b><b>6<small>MNO</small></b><b>7<small>PQRS</small></b><b>8<small>TUV</small></b><b>9<small>WXYZ</small></b><b class="e">⎘</b><b>0</b><b class="e">⌫</b></div>
+<div class="call">⇥</div>
+<div class="tb"><div class="a"><b>⌗</b>拨号</div><div><b>☰</b>设备</div><div><b>⚙</b>设置</div></div>
+<div class="home"></div></div></div><div class="cap">① 拨号首页<small>输到一半就联想历史设备；左下角粘贴分享文字；中间金色按钮 = 连接</small></div></div>
+<div><div class="phone dark"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="ring"><div class="logo" style="width:72px;height:72px;font-size:36px;border-radius:18px">P</div></div>
+<div style="text-align:center;margin-top:18px"><b style="font-size:20px">办公室 MacBook Pro</b><div style="color:#7d818c;font-size:13px;margin-top:4px">382 615 904</div></div>
+<div class="steps"><div><i>✓</i>信令服务器</div><div><i>✓</i>找到对方 · 直连（P2P）</div><div class="cur"><i>3</i>验证身份</div><div class="w"><i>4</i>接收画面</div></div>
+<div class="cells"><i>7</i><i>K</i><i>2</i><i>9</i><i>Q</i><i class="c"></i><i></i><i></i></div>
+<div class="ghost">取消</div>
+<div class="home"></div></div></div><div class="cap">② 连接过程可视化<small>把 Rust 核心的连接阶段直接显示出来（直连 / 中转、打洞状态），连不上时一眼看出卡在哪步</small></div></div>
+<div><div class="phone dark"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="h2">设备</div>
+<div class="dc"><div class="thumb">{{DESK}}</div><div class="n"><b>办公室 MacBook Pro</b><span><i class="dot"></i>直连 · 上次 2 小时前</span></div><span style="color:#FFC400">★</span></div>
+<div class="dc"><div class="thumb" style="filter:hue-rotate(140deg)">{{DESK}}</div><div class="n"><b>家里台式机</b><span><i class="dot"></i>中转 · 昨天</span></div><span style="color:#FFC400">★</span></div>
+<div class="dc"><div class="thumb" style="filter:grayscale(1) brightness(.6)">{{DESK}}</div><div class="n"><b>NAS-Ubuntu</b><span><i class="dot"></i>在线 · 3 天前</span></div><span style="color:#444">☆</span></div>
+<div class="dc" style="opacity:.55"><div class="thumb" style="filter:grayscale(1) brightness(.4)">{{DESK}}</div><div class="n"><b>财务-王姐</b><span><i class="dot o"></i>离线</span></div><span style="color:#444">☆</span></div>
+<div class="dc" style="opacity:.55"><div class="thumb" style="filter:grayscale(1) brightness(.4)">{{DESK}}</div><div class="n"><b>会议室电脑</b><span><i class="dot o"></i>离线</span></div><span style="color:#444">☆</span></div>
+<div class="tb"><div><b>⌗</b>拨号</div><div class="a"><b>☰</b>设备</div><div><b>⚙</b>设置</div></div>
+<div class="home"></div></div></div><div class="cap">③ 设备（带上次画面缩略图）<small>断开时在本地存一张最后画面的小图，认设备比认 ID 快</small></div></div>
+<div><div class="phone dark"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="h2">设置</div>
+<div class="hostcard"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><b>让别人控制这台手机</b><div class="sw"></div></div>
+<div class="k">本机 ID</div><div class="v">904 155 263</div><div class="k">临时验证码</div><div class="v" style="color:#FFC400">7K29Q4MX</div>
+<div style="font-size:11.5px;color:#b8a560">Android 专属 · 需要「录屏」和「无障碍」两项授权</div></div>
+<div class="grp"><div class="li">默认画质<span>均衡 ›</span></div><div class="li">指针模式<span>触控板 ›</span></div><div class="li">扩展键盘行<div class="sw"></div></div><div class="li">剪贴板同步<div class="sw"></div></div><div class="li">蜂窝网络限速<div class="sw f"></div></div></div>
+<div class="tb"><div><b>⌗</b>拨号</div><div><b>☰</b>设备</div><div class="a"><b>⚙</b>设置</div></div>
+<div class="home"></div></div></div><div class="cap">④ 设置 / 被控（Android）<small>iOS 上整张金色卡片不显示</small></div></div>
+</div>
+<div class="row">
+<div><div class="land dark"><div class="island"></div><div class="scr">{{DESK}}
+<div class="cursor" style="left:47%;top:40%"></div>
+<div class="mini"><b class="y">● 直连 12ms</b><b>60fps</b></div>
+<div class="bar"><div class="r1"><b class="y">⌨ 键盘</b><b>☝ 触控板</b><b>▣ 均衡</b><b>⇄ 显示器 1</b><b>⎙ 文件</b><b>⋯</b><b class="red">断开</b><span class="st"></span></div>
+<div class="keys"><div class="r"><b>Esc</b><b>Tab</b><b class="y">Ctrl</b><b>Alt</b><b>⌘</b><b>⇧</b><b>←</b><b>↑</b><b>↓</b><b>→</b><b>Del</b><b>F1–F12</b></div></div></div>
+<div class="home"></div></div></div><div class="cap">⑤ 远控画面（底部工具条 + 扩展键）<small>修饰键可「锁定」（金色 = 按住），再敲系统键盘就是组合键；工具条可下滑隐藏</small></div></div>
+<div><div class="land dark"><div class="island"></div><div class="scr">{{DESK}}
+<div class="cursor" style="left:47%;top:46%"></div>
+<div class="mag" style="left:calc(47% - 60px);top:calc(46% - 150px)">{{DESK}}</div>
+<div class="tpad">触控板区域 · 单指移动 / 轻点左键 / 双指右键</div>
+<div class="mini"><b class="y">● 直连 12ms</b><b>60fps</b><b>▾ 展开工具条</b></div>
+<div class="home"></div></div></div><div class="cap">⑥ 精确操作：放大镜 + 局部触控板<small>长按出放大镜对准小按钮；右侧可开一块半透明触控板，单手也能操作</small></div></div>
+</div>
+</body></html>

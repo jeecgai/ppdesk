@@ -1,0 +1,114 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="common.css"><style>
+body{background:linear-gradient(160deg,#f4efff,#e9f4ff 50%,#fff4ea);color:#1d1d1f}
+.head .tag{background:linear-gradient(90deg,#7b5cff,#1f6fff);color:#fff}.head p{color:#555}
+.scr{background:linear-gradient(180deg,#f3f0ff 0%,#f7f8fb 40%)}
+.hd{display:flex;align-items:center;gap:10px;padding:6px 20px 12px}
+.av{width:40px;height:40px;border-radius:50%;background:linear-gradient(135deg,#7b5cff,#1f6fff);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.hd .t b{display:block;font-size:20px;font-weight:800}.hd .t span{font-size:12.5px;color:#7a7a85}
+.chips{display:flex;gap:8px;padding:0 20px 14px}
+.chips span{font-size:13px;padding:7px 14px;border-radius:99px;background:#fff;color:#555;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.chips .a{background:#1d1d1f;color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 16px}
+.dv{background:#fff;border-radius:20px;padding:8px 8px 12px;box-shadow:0 4px 14px rgba(60,50,120,.08)}
+.dv .th{height:98px;border-radius:14px;overflow:hidden;position:relative}
+.dv .th .desk{transform:scale(.27);transform-origin:0 0;width:620px;height:363px}
+.dv .th .st{position:absolute;left:7px;top:7px;font-size:10.5px;padding:3px 7px;border-radius:99px;background:rgba(255,255,255,.9);font-weight:600;color:#1a9e47}
+.dv .th .st.o{color:#888}
+.dv b{display:block;font-size:14.5px;margin:9px 4px 1px}.dv span{font-size:11.5px;color:#888;margin:0 4px}
+.fab{position:absolute;right:22px;bottom:104px;height:58px;padding:0 24px;border-radius:29px;background:linear-gradient(90deg,#7b5cff,#1f6fff);color:#fff;font-size:17px;font-weight:700;display:flex;align-items:center;gap:8px;box-shadow:0 10px 24px rgba(31,111,255,.4)}
+.tb{margin-top:auto;height:84px;background:rgba(255,255,255,.95);display:flex;padding-top:9px;border-top:1px solid #eee}
+.tb div{flex:1;text-align:center;font-size:11px;color:#999}.tb div b{display:block;font-size:21px;font-weight:400;margin-bottom:2px}.tb .a{color:#5b5cff}
+.dim{position:absolute;inset:0;background:rgba(20,18,40,.35);backdrop-filter:blur(3px)}
+.modal{position:absolute;left:14px;right:14px;bottom:24px;background:#fff;border-radius:30px;padding:22px 20px 20px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.modal h3{font-size:21px;margin-bottom:4px}.modal p{font-size:13px;color:#888}
+.in{height:58px;border-radius:16px;background:#f4f4f8;margin-top:16px;display:flex;align-items:center;padding:0 16px;font-size:22px;font-weight:700;letter-spacing:2px;gap:10px}
+.in small{font-size:12px;font-weight:500;color:#999;letter-spacing:0;width:46px}
+.in.f{background:#fff;box-shadow:inset 0 0 0 2px #7b5cff}
+.go{height:54px;border-radius:16px;background:linear-gradient(90deg,#7b5cff,#1f6fff);color:#fff;font-weight:700;font-size:17px;display:flex;align-items:center;justify-content:center;margin-top:16px}
+.qr{display:flex;gap:10px;margin-top:12px}.qr div{flex:1;height:46px;border-radius:14px;background:#f4f4f8;display:flex;align-items:center;justify-content:center;font-size:14px;color:#444}
+.det .big{height:220px;position:relative;overflow:hidden}
+.det .big .desk{transform:scale(.62);transform-origin:0 0;width:661px;height:355px}
+.det .back{position:absolute;top:60px;left:18px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.85);display:flex;align-items:center;justify-content:center;z-index:3;font-size:18px}
+.det .body{background:#fff;border-radius:26px 26px 0 0;margin-top:-26px;position:relative;padding:22px 20px;flex:1;display:flex;flex-direction:column}
+.kv{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.kv div{width:calc(50% - 5px);background:#f6f6fa;border-radius:14px;padding:11px 13px;font-size:12px;color:#888}.kv div b{display:block;font-size:15px;color:#1d1d1f;margin-top:3px}
+.acts{display:flex;gap:10px;margin-top:16px}.acts div{flex:1;text-align:center;font-size:12px;color:#555}.acts div b{display:flex;width:48px;height:48px;margin:0 auto 5px;border-radius:15px;background:#f1efff;align-items:center;justify-content:center;font-size:19px;color:#5b5cff;font-weight:400}
+.mine{margin:0 16px 12px;background:#fff;border-radius:22px;padding:18px;box-shadow:0 4px 14px rgba(60,50,120,.06)}
+.ring2{display:flex;align-items:center;gap:14px}
+.ring2 .c{width:64px;height:64px;border-radius:50%;background:conic-gradient(#7b5cff 0 72%,#ecebf5 0);display:flex;align-items:center;justify-content:center}
+.ring2 .c i{width:52px;height:52px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px;font-weight:700}
+.li{display:flex;justify-content:space-between;padding:12px 0;font-size:15px;border-bottom:1px solid #f2f2f5}.li:last-child{border:none}.li span{color:#999;font-size:14px}
+/* 横屏 */
+.edge{position:absolute;right:0;top:50%;transform:translateY(-50%);width:6px;height:90px;border-radius:3px 0 0 3px;background:rgba(255,255,255,.75);z-index:9}
+.drawer{position:absolute;right:0;top:0;bottom:0;width:300px;z-index:9;background:rgba(250,250,255,.94);backdrop-filter:blur(18px);padding:22px 44px 16px 18px;box-shadow:-10px 0 30px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:12px}
+.drawer h4{font-size:12px;color:#888;font-weight:600}
+.mons{display:flex;gap:8px}.mons div{flex:1;height:52px;border-radius:10px;overflow:hidden;position:relative;outline:2px solid transparent}
+.mons div .desk{transform:scale(.13);transform-origin:0 0;width:880px;height:400px}
+.mons .a{outline-color:#5b5cff}
+.segc{display:flex;background:#ececf3;border-radius:10px;padding:3px}.segc span{flex:1;text-align:center;font-size:12.5px;padding:6px 0;border-radius:8px;color:#555}.segc .a{background:#fff;color:#111;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.gbtn{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.gbtn div{text-align:center;font-size:10.5px;color:#444}.gbtn b{display:flex;height:40px;border-radius:12px;background:#fff;align-items:center;justify-content:center;font-size:17px;font-weight:400;margin-bottom:3px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.disc{margin-top:auto;height:40px;border-radius:12px;background:#ffeceb;color:#ff3b30;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}
+.ripple{position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(123,92,255,.35);box-shadow:0 0 0 10px rgba(123,92,255,.15);z-index:9}
+.gest{position:absolute;left:40px;top:16px;z-index:9;display:flex;gap:6px}.gest b{font-size:11.5px;font-weight:500;padding:6px 11px;border-radius:99px;background:rgba(255,255,255,.88);color:#333}.gest b.a{background:#5b5cff;color:#fff}
+</style></head><body style="min-height:1750px">
+<div class="head"><h1>方案 C · 设备卡片</h1><span class="tag">轻盈渐变 · 设备优先</span>
+<p>首页直接是<b>设备墙</b>（每台电脑一张带画面预览的卡片），点卡片就连；新设备用右下角「连接」大按钮。远控时从<b>屏幕右边缘滑出抽屉</b>，显示器缩略图、画质、操作都在里面。适合常连固定几台电脑的用户。</p></div>
+<div class="row">
+<div><div class="phone"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="hd"><div class="av">P</div><div class="t"><b>我的电脑</b><span>3 台在线 · 共 6 台</span></div></div>
+<div class="chips"><span class="a">全部</span><span>★ 收藏</span><span>在线</span><span>最近</span></div>
+<div class="grid">
+<div class="dv"><div class="th">{{DESK}}<span class="st">● 在线</span></div><b>办公室 MacBook</b><span>382 615 904</span></div>
+<div class="dv"><div class="th" style="filter:hue-rotate(150deg)">{{DESK}}<span class="st">● 在线</span></div><b>家里台式机</b><span>719 203 558</span></div>
+<div class="dv"><div class="th" style="filter:hue-rotate(260deg) saturate(.6)">{{DESK}}<span class="st">● 在线</span></div><b>NAS-Ubuntu</b><span>501 884 120</span></div>
+<div class="dv"><div class="th" style="filter:grayscale(1) brightness(.8)">{{DESK}}<span class="st o">● 离线</span></div><b>财务-王姐</b><span>666 012 347</span></div>
+</div>
+<div class="fab">＋ 连接</div>
+<div class="tb"><div class="a"><b>▦</b>设备</div><div><b>◎</b>本机</div><div><b>☺</b>我的</div></div>
+<div class="home"></div></div></div><div class="cap">① 设备墙首页<small>卡片缩略图 = 上次断开时的画面；长按卡片：收藏 / 改名 / 删除</small></div></div>
+<div><div class="phone"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="hd"><div class="av">P</div><div class="t"><b>我的电脑</b><span>3 台在线 · 共 6 台</span></div></div>
+<div class="grid">
+<div class="dv"><div class="th">{{DESK}}</div><b>办公室 MacBook</b></div><div class="dv"><div class="th" style="filter:hue-rotate(150deg)">{{DESK}}</div><b>家里台式机</b></div></div>
+<div class="dim"></div>
+<div class="modal"><h3>连接新设备</h3><p>在对方电脑的 PP远程里找到「设备 ID」和「验证码」</p>
+<div class="in"><small>设备 ID</small>382 615 904</div>
+<div class="in f"><small>验证码</small>7K29Q4<span style="color:#7b5cff;font-weight:300">|</span></div>
+<div class="go">连接</div>
+<div class="qr"><div>⌗ 扫二维码</div><div>⎘ 粘贴分享文字</div></div></div>
+<div class="home"></div></div></div><div class="cap">② 连接新设备（卡片弹窗）<small>ID 和验证码一屏填完一次提交，少一次跳转</small></div></div>
+<div><div class="phone det"><div class="island"></div><div class="scr">
+<div class="big">{{DESK}}<div class="back">‹</div></div>
+<div class="body"><div style="display:flex;justify-content:space-between;align-items:center"><div><b style="font-size:21px">办公室 MacBook Pro</b><div style="font-size:12.5px;color:#1a9e47;margin-top:3px">● 在线 · macOS 15 · 382 615 904</div></div><span style="font-size:22px;color:#f5b400">★</span></div>
+<div class="kv"><div>上次连接<b>今天 11:20</b></div><div>连接方式<b>直连 · 12ms</b></div><div>显示器<b>2 块</b></div><div>密码<b>已保存</b></div></div>
+<div class="acts"><div><b>⎙</b>传文件</div><div><b>⌘</b>SSH</div><div><b>✎</b>改名</div><div><b>⎋</b>分享</div></div>
+<div class="go" style="margin-top:auto;margin-bottom:24px">进入远程桌面</div></div>
+<div class="home"></div></div></div><div class="cap">③ 设备详情<small>不进远控也能直接传文件；SSH 配对过的设备可开命令行</small></div></div>
+<div><div class="phone"><div class="island"></div><div class="scr">
+<div class="sb"><span>9:41</span><i>●●● ᯤ ▮</i></div>
+<div class="hd"><div class="t"><b style="font-size:28px">本机</b></div></div>
+<div class="mine"><div class="ring2"><div class="c"><i>4:32</i></div><div><b style="font-size:16px">正在被协助</b><div style="font-size:12.5px;color:#888;margin-top:3px">家里台式机 · 已连接 4 分 32 秒</div></div></div>
+<div class="go" style="background:#ffeceb;color:#ff3b30;height:44px;font-size:15px">结束协助</div></div>
+<div class="mine"><div style="display:flex;justify-content:space-between"><span style="font-size:12.5px;color:#888">本机 ID</span><span style="font-size:11px;background:#fff3e0;color:#ff9500;padding:2px 8px;border-radius:6px;font-weight:600">仅 Android</span></div><div style="font-size:28px;font-weight:800;letter-spacing:3px;margin:4px 0 10px">904 155 263</div>
+<div style="font-size:12.5px;color:#888">临时验证码</div><div style="font-size:28px;font-weight:800;letter-spacing:3px;color:#5b5cff;margin-top:4px">7K29 Q4MX</div></div>
+<div class="mine" style="padding:4px 18px"><div class="li">屏幕录制权限<span style="color:#1a9e47">已授权</span></div><div class="li">无障碍（点击注入）<span style="color:#ff9500">去开启 ›</span></div><div class="li">后台保活<span>已加入白名单</span></div></div>
+<div class="tb"><div><b>▦</b>设备</div><div class="a"><b>◎</b>本机</div><div><b>☺</b>我的</div></div>
+<div class="home"></div></div></div><div class="cap">④ 本机（Android 被控）<small>被协助时顶部常驻通知 + 计时；iOS 版这个 Tab 换成「最近会话」</small></div></div>
+</div>
+<div class="row">
+<div><div class="land"><div class="island"></div><div class="scr">{{DESK}}
+<div class="gest"><b class="a">☝ 直接触控</b><b>◎ 触控板</b></div>
+<div class="ripple" style="left:calc(30% - 22px);top:calc(52% - 22px)"></div>
+<div class="edge"></div>
+<div class="home"></div></div></div><div class="cap">⑤ 远控画面（沉浸）<small>默认「直接触控」：点哪里就是点对方哪里，像操作 iPad；右边缘白条提示可滑出抽屉</small></div></div>
+<div><div class="land"><div class="island"></div><div class="scr">{{DESK}}
+<div class="drawer"><h4>显示器</h4><div class="mons"><div class="a">{{DESK}}</div><div style="filter:hue-rotate(150deg)">{{DESK}}</div></div>
+<h4>画质</h4><div class="segc"><span>流畅</span><span class="a">均衡</span><span>高清</span></div>
+<div class="gbtn"><div><b>⌨</b>键盘</div><div><b>⌘</b>快捷键</div><div><b>⎙</b>文件</div><div><b>⧉</b>剪贴板</div></div>
+<div style="font-size:11.5px;color:#888">直连 · 12ms · 60fps · 1920×1080</div>
+<div class="disc">断开连接</div></div>
+<div class="home"></div></div></div><div class="cap">⑥ 右侧抽屉<small>显示器用缩略图切换；所有操作集中一处，画面左侧仍可继续操作</small></div></div>
+</div>
+</body></html>
